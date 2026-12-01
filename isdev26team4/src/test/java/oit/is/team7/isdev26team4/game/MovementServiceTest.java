@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.random.RandomGenerator;
 
@@ -222,5 +223,120 @@ class MovementServiceTest {
         1,
         List.of(new PlayerMoveState(1, 100, EnrollmentStatus.GRADUATED, true, 12)));
     assertThrows(IllegalArgumentException.class, () -> service.moveAndAdvanceTurn(graduatedActor, 1, 3));
+  }
+
+  @Test
+  void followsReplacedSquareTypesFromSharedRepository() {
+    // 標準盤面をベースに、マス10をSTUDY、マス12をEVENTへ変更した差し替え盤面を用意する
+    List<BoardSquare> customSquares = new ArrayList<>(BoardSquareRepository.createDefaultSquares());
+    BoardSquare square10 = customSquares.get(9);
+    customSquares.set(9, new BoardSquare(10, square10.x(), square10.y(), "特別講義", BoardSquare.TYPE_STUDY));
+    BoardSquare square12 = customSquares.get(11);
+    customSquares.set(11, new BoardSquare(12, square12.x(), square12.y(), "臨時大学祭", BoardSquare.TYPE_EVENT));
+
+    MovementService customService = new MovementService(new BoardSquareRepository(customSquares));
+
+    GameTurnState state = new GameTurnState(
+        GameStatus.PLAYING,
+        3,
+        1,
+        List.of(
+            new PlayerMoveState(1, 7, EnrollmentStatus.ENROLLED, false, 0),
+            new PlayerMoveState(2, 7, EnrollmentStatus.ENROLLED, false, 0)));
+
+    // 変更後のマス10（STUDY）に止まった場合は EVENT にならず NONE になる
+    MoveOutcome outcomeAt10 = customService.moveAndAdvanceTurn(state, 1, 3);
+    assertEquals(10, outcomeAt10.movedTo());
+    assertEquals(LandingEventType.NONE, outcomeAt10.landingEventType());
+
+    // 変更後のマス12（EVENT）に止まった場合は計算式ではなくマス種別に従って EVENT になる
+    GameTurnState nextTurnState = new GameTurnState(
+        GameStatus.PLAYING,
+        3,
+        2,
+        state.players());
+    MoveOutcome outcomeAt12 = customService.moveAndAdvanceTurn(nextTurnState, 2, 5);
+    assertEquals(12, outcomeAt12.movedTo());
+    assertEquals(LandingEventType.EVENT, outcomeAt12.landingEventType());
+  }
+
+  @Test
+  void clampsAndDetectsGoalUsingCustomMaxSquareFromRepository() {
+    // 欠番のない 1〜20 マスの連番カスタム盤面を用意する（20 が GOAL）
+    List<BoardSquare> shortBoard = new ArrayList<>();
+    for (int id = 1; id <= 20; id++) {
+      String type;
+      String name;
+      if (id == 1) {
+        type = BoardSquare.TYPE_START;
+        name = "入学";
+      } else if (id == 20) {
+        type = BoardSquare.TYPE_GOAL;
+        name = "早期卒業";
+      } else {
+        type = BoardSquare.TYPE_STUDY;
+        name = "講義";
+      }
+      shortBoard.add(new BoardSquare(id, id * 50, 500, name, type));
+    }
+    MovementService shortBoardService = new MovementService(new BoardSquareRepository(shortBoard));
+
+    GameTurnState startState = new GameTurnState(
+        GameStatus.PLAYING,
+        1,
+        1,
+        List.of(new PlayerMoveState(1, 1, EnrollmentStatus.ENROLLED, false, 0)));
+    MoveOutcome stepFromStart = shortBoardService.moveAndAdvanceTurn(startState, 1, 1);
+    assertEquals(2, stepFromStart.movedTo());
+    assertEquals(LandingEventType.NONE, stepFromStart.landingEventType());
+
+    GameTurnState nearGoalState = new GameTurnState(
+        GameStatus.PLAYING,
+        10,
+        1,
+        List.of(new PlayerMoveState(1, 18, EnrollmentStatus.ENROLLED, false, 0)));
+    MoveOutcome goalOutcome = shortBoardService.moveAndAdvanceTurn(nearGoalState, 1, 5);
+    assertEquals(20, goalOutcome.movedTo());
+    assertEquals(LandingEventType.GOAL, goalOutcome.landingEventType());
+    assertTrue(goalOutcome.hasReachedGoal());
+    assertEquals(10, goalOutcome.firstGoalMonth());
+
+    GameTurnState remedialOnShortBoard = new GameTurnState(
+        GameStatus.PLAYING,
+        10,
+        1,
+        List.of(new PlayerMoveState(1, 18, EnrollmentStatus.REMEDIAL, true, 5)));
+    assertThrows(IllegalArgumentException.class,
+        () -> shortBoardService.moveAndAdvanceTurn(remedialOnShortBoard, 1, 3));
+  }
+
+  @Test
+  void rejectsNonContiguousOrInvalidBoardSquaresInRepository() {
+    assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(null));
+    assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(List.of()));
+
+    // 欠番を含む盤面（1, 3）は移動先計算と整合しないためコンストラクタで拒否する
+    List<BoardSquare> gappedBoard = List.of(
+        new BoardSquare(1, 100, 500, "入学", BoardSquare.TYPE_START),
+        new BoardSquare(3, 300, 500, "卒業", BoardSquare.TYPE_GOAL));
+    assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(gappedBoard));
+
+    // 1始まりでない盤面（2, 3）も拒否する
+    List<BoardSquare> notStartingAtOne = List.of(
+        new BoardSquare(2, 200, 500, "講義", BoardSquare.TYPE_STUDY),
+        new BoardSquare(3, 300, 500, "卒業", BoardSquare.TYPE_GOAL));
+    assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(notStartingAtOne));
+
+    // 順不同の盤面（2, 1）も拒否する
+    List<BoardSquare> outOfOrder = List.of(
+        new BoardSquare(2, 200, 500, "卒業", BoardSquare.TYPE_GOAL),
+        new BoardSquare(1, 100, 500, "入学", BoardSquare.TYPE_START));
+    assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(outOfOrder));
+
+    // 重複ID（1, 1）も拒否する
+    List<BoardSquare> duplicateId = List.of(
+        new BoardSquare(1, 100, 500, "入学", BoardSquare.TYPE_START),
+        new BoardSquare(1, 200, 500, "講義", BoardSquare.TYPE_STUDY));
+    assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(duplicateId));
   }
 }
