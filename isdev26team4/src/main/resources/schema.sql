@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS game (
 );
 
 -- 参加者状態。turn_order は turnOrder 内の位置（0始まり）、login_name は人間参加者のログイン名（CPUはNULL）
+-- player_number・turn_order の重複は GameRepository で防ぐ（一意制約を置くと、1行ずつ更新する途中で入れ替えが衝突するため）
 CREATE TABLE IF NOT EXISTS game_player (
     game_id VARCHAR(36) NOT NULL,
     participant_id VARCHAR(36) NOT NULL,
@@ -40,8 +41,6 @@ CREATE TABLE IF NOT EXISTS game_player (
     worst BOOLEAN NOT NULL,
     last_assessment_month INT NOT NULL CHECK (last_assessment_month >= 0),
     PRIMARY KEY (game_id, participant_id),
-    UNIQUE (game_id, player_number),
-    UNIQUE (game_id, turn_order),
     FOREIGN KEY (game_id) REFERENCES game (game_id) ON DELETE CASCADE
 );
 

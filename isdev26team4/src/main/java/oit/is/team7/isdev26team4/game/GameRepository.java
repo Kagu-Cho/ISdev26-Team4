@@ -4,15 +4,18 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -92,6 +95,10 @@ public class GameRepository {
           || !ids.equals(new HashSet<>(turnOrder))) {
         throw new IllegalArgumentException("turnOrder は参加者全員を1回ずつ含む必要があります");
       }
+      // playerNumber・turnOrder の重複は DB ではなくここで防ぐ（入れ替えを保存できるよう DB の一意制約は置かない）
+      if (players.stream().map(PlayerState::playerNumber).distinct().count() != players.size()) {
+        throw new IllegalArgumentException("playerNumber が重複しています");
+      }
     }
   }
 
@@ -142,20 +149,37 @@ public class GameRepository {
     insert(state, null);
   }
 
+  /**
+   * 試合本体と参加者を1つの SELECT（LEFT JOIN）で読む。
+   * 別々の SELECT にすると、READ COMMITTED では間に確定した更新が混ざり、
+   * 更新前の月・version と更新後の位置を組み合わせた状態を返してしまうため。
+   */
   @Transactional(readOnly = true)
   public Optional<GameState> findById(UUID gameId) {
-    List<GameState> games = jdbc.query(
-        "SELECT game_id, status, game_month, current_player_number, version FROM game WHERE game_id = ?",
-        (rs, i) -> new GameState(
-            UUID.fromString(rs.getString("game_id")),
-            GameStatus.valueOf(rs.getString("status")),
-            rs.getInt("game_month"),
-            rs.getInt("current_player_number"),
-            findTurnOrder(gameId),
-            findPlayers(gameId),
-            rs.getLong("version")),
+    List<PlayerState> players = new ArrayList<>();
+    TreeMap<Integer, UUID> turnOrder = new TreeMap<>();
+    Object[] header = new Object[4];
+    jdbc.query("SELECT g.status AS g_status, g.game_month AS g_month, "
+        + "g.current_player_number AS g_current, g.version AS g_version, p.* "
+        + "FROM game g LEFT JOIN game_player p ON p.game_id = g.game_id "
+        + "WHERE g.game_id = ? ORDER BY p.player_number",
+        (RowCallbackHandler) rs -> {
+          header[0] = GameStatus.valueOf(rs.getString("g_status"));
+          header[1] = rs.getInt("g_month");
+          header[2] = rs.getInt("g_current");
+          header[3] = rs.getLong("g_version");
+          if (rs.getString("participant_id") != null) {
+            PlayerState p = toPlayer(rs);
+            players.add(p);
+            turnOrder.put(rs.getInt("turn_order"), p.participantId());
+          }
+        },
         gameId.toString());
-    return games.stream().findFirst();
+    if (header[0] == null) {
+      return Optional.empty();
+    }
+    return Optional.of(new GameState(gameId, (GameStatus) header[0], (int) header[1], (int) header[2],
+        new ArrayList<>(turnOrder.values()), players, (long) header[3]));
   }
 
   public boolean update(GameState next, long expectedVersion) {
@@ -167,6 +191,7 @@ public class GameRepository {
    * 一致しなければ何も変更せず false を返す（呼び出し側は 409 Conflict にする）。成功後の version は expectedVersion + 1。
    * next.version() は使わない。requestId が保存済みなら DuplicateKeyException になり、全体が取り消される。
    * 参加者は next に含まれる人を追加・更新する。削除はしない（退出機能は共有仕様にない）。
+   * 手番順（turnOrder）と playerNumber は入れ替えて保存できる（#5 の開始時に順番を確定し直す場合を想定）。
    */
   @Transactional
   public boolean update(GameState next, long expectedVersion, List<AssessmentRecord> assessments,
@@ -248,16 +273,6 @@ public class GameRepository {
         + "response_body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         r.requestId(), r.username(), r.endpoint(), r.fingerprint(), r.httpStatus(), r.responseBody(),
         Timestamp.from(r.createdAt()));
-  }
-
-  private List<UUID> findTurnOrder(UUID gameId) {
-    return jdbc.query("SELECT participant_id FROM game_player WHERE game_id = ? ORDER BY turn_order",
-        (rs, i) -> UUID.fromString(rs.getString("participant_id")), gameId.toString());
-  }
-
-  private List<PlayerState> findPlayers(UUID gameId) {
-    return jdbc.query("SELECT * FROM game_player WHERE game_id = ? ORDER BY player_number",
-        (rs, i) -> toPlayer(rs), gameId.toString());
   }
 
   private static PlayerState toPlayer(ResultSet rs) throws SQLException {

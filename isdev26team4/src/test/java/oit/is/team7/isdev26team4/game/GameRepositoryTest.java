@@ -228,6 +228,81 @@ class GameRepositoryTest {
     assertTrue(repository.findById(gameId).isEmpty());
   }
 
+  /** 月・version・alice の位置がそろって進んだ状態（version v のとき 月 = v+1、位置 = v+1）。 */
+  private GameState progressed(int month) {
+    GameState base = newGame();
+    List<PlayerState> players = new ArrayList<>(base.players());
+    PlayerState a = players.get(0);
+    players.set(0, new PlayerState(a.participantId(), a.playerNumber(), a.loginName(), a.displayName(),
+        month, month, a.academic(), a.connections(), a.money(), a.cpu(), a.circleMember(),
+        a.enrollmentStatus(), a.repeatYears(), a.hasReachedGoal(), a.firstGoalMonth(), a.graduationRank(),
+        a.worst(), a.lastAssessmentMonth()));
+    return new GameState(gameId, GameStatus.PLAYING, month, 1, base.turnOrder(), players, 0);
+  }
+
+  private static PlayerState renumber(PlayerState p, int playerNumber) {
+    return new PlayerState(p.participantId(), playerNumber, p.loginName(), p.displayName(), p.squareId(),
+        p.credits(), p.academic(), p.connections(), p.money(), p.cpu(), p.circleMember(),
+        p.enrollmentStatus(), p.repeatYears(), p.hasReachedGoal(), p.firstGoalMonth(), p.graduationRank(),
+        p.worst(), p.lastAssessmentMonth());
+  }
+
+  // AC1・AC2: 読み取りと更新が重なっても、更新前と更新後が混ざった状態を返さない
+  @Test
+  void 更新中に読み取っても更新前と更新後が混ざった状態を返さない() throws Exception {
+    repository.insert(progressed(1));
+    int updates = 80;
+    ExecutorService executor = Executors.newFixedThreadPool(3);
+    try {
+      Future<?> writer = executor.submit(() -> {
+        for (int v = 0; v < updates; v++) {
+          assertTrue(repository.update(progressed(v + 2), v));
+        }
+      });
+      List<Future<Integer>> readers = new ArrayList<>();
+      for (int r = 0; r < 2; r++) {
+        readers.add(executor.submit(() -> {
+          int reads = 0;
+          while (!writer.isDone()) {
+            GameState s = repository.findById(gameId).orElseThrow();
+            assertEquals(s.version() + 1, s.month(), "月とversionがずれています: " + s);
+            assertEquals(s.month(), s.players().get(0).squareId(), "月と位置がずれています: " + s);
+            assertEquals(s.players().get(0).squareId(), s.players().get(0).credits());
+            assertEquals(4, s.turnOrder().size());
+            reads++;
+          }
+          return reads;
+        }));
+      }
+      writer.get();
+      for (Future<Integer> reader : readers) {
+        assertTrue(reader.get() > 0);
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+    assertEquals(updates, repository.findById(gameId).orElseThrow().version());
+  }
+
+  // P2: 開始時に順番を決め直す場合に備え、手番順と playerNumber を入れ替えて保存できる
+  @Test
+  void 手番順とplayerNumberを入れ替えて保存できる() {
+    repository.insert(newGame());
+    List<PlayerState> players = newGame().players();
+    List<PlayerState> swapped = List.of(renumber(players.get(0), 4), renumber(players.get(1), 3),
+        renumber(players.get(2), 2), renumber(players.get(3), 1));
+    GameState reordered = new GameState(gameId, GameStatus.PLAYING, 1, 1,
+        List.of(cpu3, cpu2, cpu1, alice), swapped, 0);
+
+    assertTrue(repository.update(reordered, 0));
+
+    GameState found = repository.findById(gameId).orElseThrow();
+    assertEquals(List.of(cpu3, cpu2, cpu1, alice), found.turnOrder());
+    assertEquals(cpu3, found.players().get(0).participantId());
+    assertEquals(4, found.players().stream().filter(p -> p.participantId().equals(alice))
+        .findFirst().orElseThrow().playerNumber());
+  }
+
   // AC2 失敗例: 参加者の保存に失敗したら、先に行った試合の更新（version・月）も取り消される
   @Test
   void 参加者の保存に失敗すると試合の更新も取り消される() {
@@ -251,6 +326,8 @@ class GameRepositoryTest {
   void 不正な試合状態は作れない() {
     assertThrows(IllegalArgumentException.class, () -> new GameState(gameId, GameStatus.PLAYING, 1, 1,
         List.of(alice), List.of(human(alice, 1, "alice"), cpu(cpu1, 2)), 0));
+    assertThrows(IllegalArgumentException.class, () -> new GameState(gameId, GameStatus.PLAYING, 1, 1,
+        List.of(alice, cpu1), List.of(human(alice, 1, "alice"), cpu(cpu1, 1)), 0));
     assertThrows(IllegalArgumentException.class, () -> human(alice, 1, null));
     assertThrows(IllegalArgumentException.class,
         () -> new PlayerState(cpu1, 2, "x", "CPU", 1, 0, 50, 0, 0, true, false,
