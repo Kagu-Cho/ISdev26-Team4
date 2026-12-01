@@ -91,3 +91,4 @@ PortableGit Bash を起動して開発する。JDK、Gradle、GitHub CLIのPATH�
 2. `debug` Skillは、学生が記録を残すと選んだ場合だけ `docs/trouble/` に個別記録を作る。記録には少なくとも、再現条件、原因、修正、再発防止テストを含める。
 3. `weekly-summary.sh` は、Milestone別の個人JSON記録と閲覧用HTMLを作る。再集計時は既存JSONのバックアップを残す。これらをPRへ含めない。
 4. プロジェクト全体の前提、共通DoD、文書管理方針を変えるときは、この文書の変更案を学生が確認してから反映する。
+5. 将来にも影響する重要な設計判断（ADR）は新しいMarkdownファイルを増やさず、関連するGitHub Issueのコメントに `## [ADR]` 見出しで「決定内容・理由・影響範囲」を記録し、後続Issueからリンクして参照する。
