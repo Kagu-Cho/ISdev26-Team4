@@ -41,25 +41,28 @@ public class BoardSquareRepository {
       throw new IllegalArgumentException("盤面マスデータは1件以上指定してください");
     }
 
-    // IDでの高速検索と元の並び順保持の両方を満たすため LinkedHashMap に格納する
+    // 移動計算（現在ID + 出目）や画面表示のクランプ（1〜最大ID）が欠番なしで動くよう、
+    // マスIDが 1 から順番に連番（1, 2, ..., squares.size()）になっていることを入口で検証する
     Map<Integer, BoardSquare> indexMap = new LinkedHashMap<>();
-    int maxId = 0;
-    for (BoardSquare square : squares) {
+    for (int index = 0; index < squares.size(); index++) {
+      BoardSquare square = squares.get(index);
       if (square == null) {
         throw new IllegalArgumentException("盤面マスデータにnullを含めることはできません");
       }
       if (indexMap.containsKey(square.id())) {
         throw new IllegalArgumentException("マスIDが重複しています: " + square.id());
       }
-      indexMap.put(square.id(), square);
-      if (square.id() > maxId) {
-        maxId = square.id();
+      int expectedId = index + 1;
+      if (square.id() != expectedId) {
+        throw new IllegalArgumentException(
+            "盤面マスIDは1から連番で指定してください（期待: " + expectedId + ", 実際: " + square.id() + "）");
       }
+      indexMap.put(square.id(), square);
     }
 
     this.squares = List.copyOf(squares);
     this.squaresById = Collections.unmodifiableMap(indexMap);
-    this.maxSquareId = maxId;
+    this.maxSquareId = squares.size();
   }
 
   /** 盤面の全マスを定義順（読み取り専用リスト）で返す。 */

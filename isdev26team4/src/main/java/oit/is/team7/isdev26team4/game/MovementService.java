@@ -259,6 +259,11 @@ public class MovementService {
       return Math.min(maxSquareId, currentSquare + rolledNumber);
     }
 
+    // 留年周回は 91〜最終マス（100）を前提とするため、91マス未満の盤面では実行できない
+    if (maxSquareId < REMEDIAL_LOOP_START) {
+      throw new IllegalArgumentException("留年周回には91マス以上の盤面が必要です");
+    }
+
     // 留年中は 91〜最終マス（100）の区間を1歩ずつ周回する
     int pos = currentSquare;
     for (int step = 0; step < rolledNumber; step++) {
