@@ -303,6 +303,39 @@ class GameRepositoryTest {
         .findFirst().orElseThrow().playerNumber());
   }
 
+  // AC2 失敗例: 既存参加者を欠いた状態での更新は拒否され、保存状態と version が維持される
+  @Test
+  void 既存参加者を欠いた状態での更新は拒否され保存状態が維持される() {
+    GameState saved = new GameState(gameId, GameStatus.WAITING, 1, 0, List.of(cpu1, alice),
+        List.of(human(alice, 1, "alice"), cpu(cpu1, 2)), 0);
+    repository.insert(saved);
+    GameState onlyAlice = new GameState(gameId, GameStatus.WAITING, 2, 0, List.of(alice),
+        List.of(human(alice, 1, "alice")), 0);
+
+    assertThrows(IllegalArgumentException.class, () -> repository.update(onlyAlice, 0));
+
+    GameState found = repository.findById(gameId).orElseThrow();
+    assertEquals(saved, found);
+    assertEquals(0, found.version());
+    assertEquals(1, found.month());
+    assertEquals(List.of(cpu1, alice), found.turnOrder());
+  }
+
+  // 参加者を追加する更新（参加登録）は、既存参加者を含めていれば保存できる
+  @Test
+  void 既存参加者を含めて参加者を追加できる() {
+    repository.insert(new GameState(gameId, GameStatus.WAITING, 1, 0, List.of(alice),
+        List.of(human(alice, 1, "alice")), 0));
+    GameState joined = new GameState(gameId, GameStatus.WAITING, 1, 0, List.of(alice, cpu1),
+        List.of(human(alice, 1, "alice"), cpu(cpu1, 2)), 0);
+
+    assertTrue(repository.update(joined, 0));
+
+    GameState found = repository.findById(gameId).orElseThrow();
+    assertEquals(List.of(alice, cpu1), found.turnOrder());
+    assertEquals(1, found.version());
+  }
+
   // AC2 失敗例: 参加者の保存に失敗したら、先に行った試合の更新（version・月）も取り消される
   @Test
   void 参加者の保存に失敗すると試合の更新も取り消される() {

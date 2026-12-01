@@ -191,6 +191,8 @@ public class GameRepository {
    * 一致しなければ何も変更せず false を返す（呼び出し側は 409 Conflict にする）。成功後の version は expectedVersion + 1。
    * next.version() は使わない。requestId が保存済みなら DuplicateKeyException になり、全体が取り消される。
    * 参加者は next に含まれる人を追加・更新する。削除はしない（退出機能は共有仕様にない）。
+   * 保存済みの参加者が next に1人でも欠けていれば IllegalArgumentException とし、全体を取り消す
+   * （欠けた人の行が古い turn_order のまま残り、手番順が重複して読み出せなくなるのを防ぐ）。
    * 手番順（turnOrder）と playerNumber は入れ替えて保存できる（#5 の開始時に順番を確定し直す場合を想定）。
    */
   @Transactional
@@ -203,6 +205,14 @@ public class GameRepository {
         next.gameId().toString(), expectedVersion);
     if (updated == 0) {
       return false;
+    }
+    // ロックを持ったまま確認するので、確認と保存の間に別の参加が割り込むことはない
+    Set<String> nextIds = new HashSet<>();
+    next.players().forEach(p -> nextIds.add(p.participantId().toString()));
+    List<String> savedIds = jdbc.queryForList(
+        "SELECT participant_id FROM game_player WHERE game_id = ?", String.class, next.gameId().toString());
+    if (!nextIds.containsAll(savedIds)) {
+      throw new IllegalArgumentException("保存済みの参加者がすべて含まれていません");
     }
     mergePlayers(next);
     for (AssessmentRecord a : assessments) {
