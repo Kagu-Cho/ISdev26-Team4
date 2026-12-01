@@ -3,6 +3,7 @@ CREATE TABLE IF NOT EXISTS room_participant (
     participant_id VARCHAR(128) NOT NULL,
     display_name VARCHAR(128) NOT NULL,
     slot_number INT NOT NULL,
+    cpu BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (room_number, participant_id),
     UNIQUE (room_number, slot_number)
 );
@@ -65,4 +66,18 @@ CREATE TABLE IF NOT EXISTS request_record (
     http_status INT NOT NULL,
     response_body CHARACTER LARGE OBJECT NOT NULL,
     created_at TIMESTAMP NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_room_participant_participant_id
+    ON room_participant (participant_id);
+
+CREATE TABLE IF NOT EXISTS room_gate (
+    room_number VARCHAR(32) NOT NULL PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS room_game (
+    room_number VARCHAR(32) NOT NULL PRIMARY KEY,
+    game_id VARCHAR(36) NOT NULL UNIQUE,
+    creator_id VARCHAR(128) NOT NULL,
+    FOREIGN KEY (game_id) REFERENCES game (game_id)
 );
