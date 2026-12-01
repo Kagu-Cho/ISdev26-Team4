@@ -20,10 +20,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.ui.ConcurrentModel;
+import org.springframework.ui.Model;
 
 @WebMvcTest(BoardController.class)
+@Import(BoardSquareRepository.class)
 @AutoConfigureMockMvc(addFilters = false)
 class BoardControllerTest {
 
@@ -50,12 +54,12 @@ class BoardControllerTest {
         .andReturn();
 
     @SuppressWarnings("unchecked")
-    List<BoardController.Square> squares =
-        (List<BoardController.Square>) result.getModelAndView().getModel().get("squares");
+    List<BoardSquare> squares =
+        (List<BoardSquare>) result.getModelAndView().getModel().get("squares");
     assertNotNull(squares);
     assertEquals(100, squares.size());
     for (int i = 0; i < squares.size(); i++) {
-      BoardController.Square square = squares.get(i);
+      BoardSquare square = squares.get(i);
       assertEquals(i + 1, square.id());
       assertTrue(square.x() > 0 && square.x() < BOARD_WIDTH,
           "square x out of board range: " + square);
@@ -158,6 +162,29 @@ class BoardControllerTest {
         (List<BoardController.Player>) lowerResult.getModelAndView().getModel().get("players");
     assertTrue(lowerPlayers.get(0).isTurn());
     assertFalse(lowerPlayers.get(1).isTurn());
+  }
+
+  @Test
+  @DisplayName("差し替えた盤面マスリポジトリの内容が画面モデルにそのまま反映される")
+  void testBoardReflectsCustomBoardSquareRepository() {
+    List<BoardSquare> customSquares = List.of(
+        new BoardSquare(1, 100, 500, "特設スタート", BoardSquare.TYPE_START),
+        new BoardSquare(2, 220, 500, "特別交流", BoardSquare.TYPE_EVENT),
+        new BoardSquare(3, 340, 500, "早期卒業", BoardSquare.TYPE_GOAL));
+    BoardController customController = new BoardController(new BoardSquareRepository(customSquares));
+
+    Model model = new ConcurrentModel();
+    String viewName = customController.game(1, 5, 2, 1, 1, model);
+
+    assertEquals("game", viewName);
+    assertEquals(customSquares, model.getAttribute("squares"));
+    assertEquals("100,500 220,500 340,500", model.getAttribute("trackPoints"));
+
+    @SuppressWarnings("unchecked")
+    List<BoardController.Player> players = (List<BoardController.Player>) model.getAttribute("players");
+    assertNotNull(players);
+    assertEquals(1, players.get(0).currentSquareId());
+    assertEquals(3, players.get(1).currentSquareId());
   }
 
   private static int countMatches(Pattern pattern, String text) {

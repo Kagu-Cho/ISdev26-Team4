@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.random.RandomGenerator;
 
@@ -222,5 +223,62 @@ class MovementServiceTest {
         1,
         List.of(new PlayerMoveState(1, 100, EnrollmentStatus.GRADUATED, true, 12)));
     assertThrows(IllegalArgumentException.class, () -> service.moveAndAdvanceTurn(graduatedActor, 1, 3));
+  }
+
+  @Test
+  void followsReplacedSquareTypesFromSharedRepository() {
+    // 標準盤面をベースに、マス10をSTUDY、マス12をEVENTへ変更した差し替え盤面を用意する
+    List<BoardSquare> customSquares = new ArrayList<>(BoardSquareRepository.createDefaultSquares());
+    BoardSquare square10 = customSquares.get(9);
+    customSquares.set(9, new BoardSquare(10, square10.x(), square10.y(), "特別講義", BoardSquare.TYPE_STUDY));
+    BoardSquare square12 = customSquares.get(11);
+    customSquares.set(11, new BoardSquare(12, square12.x(), square12.y(), "臨時大学祭", BoardSquare.TYPE_EVENT));
+
+    MovementService customService = new MovementService(new BoardSquareRepository(customSquares));
+
+    GameTurnState state = new GameTurnState(
+        GameStatus.PLAYING,
+        3,
+        1,
+        List.of(
+            new PlayerMoveState(1, 7, EnrollmentStatus.ENROLLED, false, 0),
+            new PlayerMoveState(2, 7, EnrollmentStatus.ENROLLED, false, 0)));
+
+    // 変更後のマス10（STUDY）に止まった場合は EVENT にならず NONE になる
+    MoveOutcome outcomeAt10 = customService.moveAndAdvanceTurn(state, 1, 3);
+    assertEquals(10, outcomeAt10.movedTo());
+    assertEquals(LandingEventType.NONE, outcomeAt10.landingEventType());
+
+    // 変更後のマス12（EVENT）に止まった場合は計算式ではなくマス種別に従って EVENT になる
+    GameTurnState nextTurnState = new GameTurnState(
+        GameStatus.PLAYING,
+        3,
+        2,
+        state.players());
+    MoveOutcome outcomeAt12 = customService.moveAndAdvanceTurn(nextTurnState, 2, 5);
+    assertEquals(12, outcomeAt12.movedTo());
+    assertEquals(LandingEventType.EVENT, outcomeAt12.landingEventType());
+  }
+
+  @Test
+  void clampsAndDetectsGoalUsingCustomMaxSquareFromRepository() {
+    List<BoardSquare> shortBoard = List.of(
+        new BoardSquare(1, 100, 500, "入学", BoardSquare.TYPE_START),
+        new BoardSquare(18, 200, 500, "講義", BoardSquare.TYPE_STUDY),
+        new BoardSquare(19, 300, 500, "サークル", BoardSquare.TYPE_CLUB),
+        new BoardSquare(20, 400, 500, "早期卒業", BoardSquare.TYPE_GOAL));
+    MovementService shortBoardService = new MovementService(new BoardSquareRepository(shortBoard));
+
+    GameTurnState state = new GameTurnState(
+        GameStatus.PLAYING,
+        10,
+        1,
+        List.of(new PlayerMoveState(1, 18, EnrollmentStatus.ENROLLED, false, 0)));
+
+    MoveOutcome outcome = shortBoardService.moveAndAdvanceTurn(state, 1, 5);
+    assertEquals(20, outcome.movedTo());
+    assertEquals(LandingEventType.GOAL, outcome.landingEventType());
+    assertTrue(outcome.hasReachedGoal());
+    assertEquals(10, outcome.firstGoalMonth());
   }
 }

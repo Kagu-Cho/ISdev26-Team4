@@ -6,19 +6,21 @@ import java.util.Random;
 import java.util.Set;
 import java.util.random.RandomGenerator;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import oit.is.team7.isdev26team4.result.GraduationService.EnrollmentStatus;
 
 /**
- * サイコロの出目生成と移動先・到着種別・次手番・月進行を判定する純粋計算サービス（Issue #7）。
+ * サイコロの出目生成と移動先・到着種別・次手番・月進行を判定する純粋計算サービス（Issue #7 / #29）。
+ * 盤面マスの種別判定は BoardSquareRepository を参照し、サービス内に固定のマス番号計算式を持たない。
  * 月次行動効果（#8）、過去問・科目合否（#9）、卒業・留年判定（#10）、DB保存（#11）は呼び出し側が扱う。
  */
 @Service
 public class MovementService {
 
   public static final int MIN_SQUARE_ID = 1;
-  public static final int MAX_SQUARE_ID = 100;
+  public static final int MAX_SQUARE_ID = BoardSquareRepository.DEFAULT_SQUARE_COUNT;
   public static final int REMEDIAL_LOOP_START = 91;
   public static final int MIN_DICE = 1;
   public static final int MAX_DICE = 6;
@@ -33,7 +35,7 @@ public class MovementService {
   /**
    * 移動後の到着イベント種別。
    * EVENT は docs/game-api.md の "交流" に対応するため、#12 のAPI応答変換時に "交流" へ変換する。
-   * GOAL は新たにマス100へ到着したとき（movedFrom != 100 かつ movedTo == 100）のみ返す。
+   * GOAL は新たに GOAL マスへ到着したとき（movedFrom != movedTo）のみ返す。
    */
   public enum LandingEventType {
     NONE, EVENT, GOAL
@@ -92,8 +94,13 @@ public class MovementService {
           throw new IllegalArgumentException("playersに重複またはnullがあります");
         }
       }
-      // FINISHED 時のみ currentPlayerNumber=0 を許容し、PLAYING 時は 1〜4 に限定する
-      int minCurrent = (status == GameStatus.PLAYING) ? MIN_PLAYER_NUMBER : 0;
+      // 試合終了時（FINISHED）は手番なしとして0を許可し、進行中（PLAYING）は1〜4のみを許可する
+      int minCurrent;
+      if (status == GameStatus.PLAYING) {
+        minCurrent = MIN_PLAYER_NUMBER;
+      } else {
+        minCurrent = 0;
+      }
       if (currentPlayerNumber < minCurrent || currentPlayerNumber > MAX_PLAYER_NUMBER) {
         throw new IllegalArgumentException("currentPlayerNumberが不正です");
       }
@@ -119,17 +126,33 @@ public class MovementService {
   }
 
   private final RandomGenerator random;
+  private final BoardSquareRepository boardSquareRepository;
 
   public MovementService() {
-    this(new Random());
+    this(new Random(), new BoardSquareRepository());
   }
 
   /** テストでサイコロ出目乱数を固定するためのコンストラクタ。 */
   public MovementService(RandomGenerator random) {
+    this(random, new BoardSquareRepository());
+  }
+
+  /** Spring DI およびテストで盤面マスリポジトリを差し替えるためのコンストラクタ。 */
+  @Autowired
+  public MovementService(BoardSquareRepository boardSquareRepository) {
+    this(new Random(), boardSquareRepository);
+  }
+
+  /** テストでサイコロ乱数と盤面マスデータの両方を差し替えるためのコンストラクタ。 */
+  public MovementService(RandomGenerator random, BoardSquareRepository boardSquareRepository) {
     if (random == null) {
       throw new IllegalArgumentException("乱数生成器は必須です");
     }
+    if (boardSquareRepository == null) {
+      throw new IllegalArgumentException("盤面マスリポジトリは必須です");
+    }
     this.random = random;
+    this.boardSquareRepository = boardSquareRepository;
   }
 
   /** 6面サイコロの出目（1〜6）を生成する。 */
@@ -165,22 +188,41 @@ public class MovementService {
       throw new IllegalArgumentException("卒業済み参加者は移動できません");
     }
 
+    int maxSquareId = boardSquareRepository.getMaxSquareId();
     int movedFrom = actor.squareId();
-    int movedTo = computeNextSquare(movedFrom, rolledNumber, actor.enrollmentStatus());
-    boolean reachedGoal = actor.hasReachedGoal() || movedTo == MAX_SQUARE_ID;
-    int firstGoalMonth = actor.hasReachedGoal()
-        ? actor.firstGoalMonth()
-        : (movedTo == MAX_SQUARE_ID ? state.month() : 0);
-    LandingEventType landingEventType = resolveLandingEvent(movedFrom, movedTo, actor.enrollmentStatus());
+    if (movedFrom > maxSquareId) {
+      throw new IllegalArgumentException("現在位置が盤面の最大マスを超えています");
+    }
+
+    int movedTo = computeNextSquare(movedFrom, rolledNumber, actor.enrollmentStatus(), maxSquareId);
+    BoardSquare destinationSquare = boardSquareRepository.findById(movedTo)
+        .orElseThrow(() -> new IllegalStateException("移動先マスが盤面定義に存在しません: " + movedTo));
+
+    boolean arrivedAtGoalSquare = destinationSquare.isGoal();
+    boolean reachedGoal = actor.hasReachedGoal() || arrivedAtGoalSquare;
+    int firstGoalMonth = resolveFirstGoalMonth(actor, arrivedAtGoalSquare, state.month());
+    LandingEventType landingEventType = resolveLandingEvent(movedFrom, destinationSquare, actor.enrollmentStatus());
 
     int nextInRoundIndex = findNextActiveIndex(state.players(), actorIndex + 1, state.players().size());
     boolean roundCompleted = nextInRoundIndex < 0;
-    int nextIndex = roundCompleted
-        ? findNextActiveIndex(state.players(), 0, actorIndex + 1)
-        : nextInRoundIndex;
+
+    // 当月内の残り手番者がいればその人へ、全員終了していれば先頭から次の未卒業者へ手番を回す
+    int nextIndex;
+    if (roundCompleted) {
+      nextIndex = findNextActiveIndex(state.players(), 0, actorIndex + 1);
+    } else {
+      nextIndex = nextInRoundIndex;
+    }
 
     int nextPlayerNumber = state.players().get(nextIndex).playerNumber();
-    int nextMonth = roundCompleted ? state.month() + 1 : state.month();
+
+    // 全未卒業者の手番が1周したときだけ、月を1か月進める
+    int nextMonth;
+    if (roundCompleted) {
+      nextMonth = state.month() + 1;
+    } else {
+      nextMonth = state.month();
+    }
     boolean semesterAssessmentDue = roundCompleted && (state.month() % SEMESTER_INTERVAL_MONTHS == 0);
 
     return new MoveOutcome(
@@ -197,30 +239,52 @@ public class MovementService {
         semesterAssessmentDue);
   }
 
-  private static int computeNextSquare(int currentSquare, int rolledNumber, EnrollmentStatus enrollment) {
-    if (enrollment != EnrollmentStatus.REMEDIAL) {
-      return Math.min(MAX_SQUARE_ID, currentSquare + rolledNumber);
+  private static int resolveFirstGoalMonth(
+      PlayerMoveState actor, boolean arrivedAtGoalSquare, int currentMonth) {
+    // すでに以前のターンでゴール到達済みなら、初回到達月を変更せずそのまま引き継ぐ
+    if (actor.hasReachedGoal()) {
+      return actor.firstGoalMonth();
     }
+    // 今回初めてゴールマスに到達した場合のみ、現在の月を初回到達月として記録する
+    if (arrivedAtGoalSquare) {
+      return currentMonth;
+    }
+    return 0;
+  }
+
+  private static int computeNextSquare(
+      int currentSquare, int rolledNumber, EnrollmentStatus enrollment, int maxSquareId) {
+    // 通常在籍中は最終マス（通常100）を超えないように上限で止める
+    if (enrollment != EnrollmentStatus.REMEDIAL) {
+      return Math.min(maxSquareId, currentSquare + rolledNumber);
+    }
+
+    // 留年中は 91〜最終マス（100）の区間を1歩ずつ周回する
     int pos = currentSquare;
     for (int step = 0; step < rolledNumber; step++) {
-      pos = (pos >= MAX_SQUARE_ID) ? REMEDIAL_LOOP_START : pos + 1;
+      if (pos >= maxSquareId) {
+        pos = REMEDIAL_LOOP_START;
+      } else {
+        pos = pos + 1;
+      }
     }
     return pos;
   }
 
-  private static LandingEventType resolveLandingEvent(int movedFrom, int movedTo, EnrollmentStatus enrollment) {
-    if (movedTo == MAX_SQUARE_ID) {
-      return (movedFrom != MAX_SQUARE_ID) ? LandingEventType.GOAL : LandingEventType.NONE;
+  private static LandingEventType resolveLandingEvent(
+      int movedFrom, BoardSquare destinationSquare, EnrollmentStatus enrollment) {
+    // ゴールマスに到着したときは、新たに到達したターンだけ GOAL とする（滞在し続けている場合は NONE）
+    if (destinationSquare.isGoal()) {
+      if (movedFrom != destinationSquare.id()) {
+        return LandingEventType.GOAL;
+      }
+      return LandingEventType.NONE;
     }
-    if (enrollment != EnrollmentStatus.REMEDIAL && isExchangeSquare(movedTo)) {
+    // 留年中は周回専用のため交流イベントを発生させず、通常在籍中のみ共通マスの種別で判定する
+    if (enrollment != EnrollmentStatus.REMEDIAL && destinationSquare.isEvent()) {
       return LandingEventType.EVENT;
     }
     return LandingEventType.NONE;
-  }
-
-  // 通常盤面の交流マスは 10, 20, 30, 40, 60, 70, 80, 90（50 は試験マス、100 は GOAL）
-  private static boolean isExchangeSquare(int squareId) {
-    return squareId % 10 == 0 && squareId != 50 && squareId < MAX_SQUARE_ID;
   }
 
   private static int findPlayerIndex(List<PlayerMoveState> players, int playerNumber) {
