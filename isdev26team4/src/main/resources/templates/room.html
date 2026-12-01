@@ -11,10 +11,21 @@
     <h1 th:text="${room.roomName}">Room(1)</h1>
     <p>参加人数: <span th:text="${room.participantCount}">0</span>人</p>
     <p>空席: <span th:text="${room.vacancyCount}">4</span>席</p>
-    <form th:action="@{/Enter/{roomNumber}/participants(roomNumber=${roomNumber})}" method="post">
+    <form th:if="${canStartGame}" th:action="@{/Enter/{roomNumber}/start(roomNumber=${roomNumber})}" method="post">
+      <input type="hidden" name="version" th:value="${startVersion}">
+      <input type="hidden" th:if="${_csrf != null}" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+      <button type="submit">ゲーム開始</button>
+    </form>
+    <p th:if="${gameStarted}">ゲームは開始済みです。</p>
+    <form th:if="${canJoinRoom}" th:action="@{/Enter/{roomNumber}/participants(roomNumber=${roomNumber})}"
+      method="post">
       <input type="hidden" th:if="${_csrf != null}" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
       <button type="submit">参加する</button>
     </form>
+    <p th:if="${alreadyJoinedRoom}">このルームに参加済みです。</p>
+    <p th:if="${joinedOtherRoom}" th:text="|Room(${joinedRoomNumber}) に参加中のため、このルームには参加できません。|">
+      別のルームに参加中のため、このルームには参加できません。
+    </p>
   </main>
 </body>
 

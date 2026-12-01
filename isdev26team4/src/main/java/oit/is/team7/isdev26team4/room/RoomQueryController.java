@@ -5,6 +5,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Controller;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,23 +17,43 @@ public class RoomQueryController {
 
   private static final int DEFAULT_ROOM_NUMBER = 1;
   private final ObjectProvider<RoomRepository> repositoryProvider;
+  private final ObjectProvider<GameStartService> gameStartServiceProvider;
 
-  public RoomQueryController(ObjectProvider<RoomRepository> repositoryProvider) {
+  public RoomQueryController(ObjectProvider<RoomRepository> repositoryProvider,
+      ObjectProvider<GameStartService> gameStartServiceProvider) {
     this.repositoryProvider = repositoryProvider;
+    this.gameStartServiceProvider = gameStartServiceProvider;
   }
 
   @GetMapping({ "/Enter", "/Enter/{roomNumber}" })
-  public String showRoom(@PathVariable(required = false) String roomNumber, Model model) {
+  public String showRoom(@PathVariable(name = "roomNumber", required = false) String roomNumber, Principal principal,
+      Model model) {
     int number = parseRoomNumber(roomNumber);
     RoomView room = roomView(number);
+    RoomRepository repository = repositoryProvider.getIfAvailable();
+    String joinedRoomNumber = principal == null || repository == null
+        ? null
+        : repository.findRoomNumberByParticipant(principal.getName());
     model.addAttribute("room", room);
     model.addAttribute("roomNumber", number);
+    model.addAttribute("canJoinRoom", joinedRoomNumber == null);
+    model.addAttribute("alreadyJoinedRoom", String.valueOf(number).equals(joinedRoomNumber));
+    model.addAttribute("joinedOtherRoom", joinedRoomNumber != null && !String.valueOf(number).equals(joinedRoomNumber));
+    model.addAttribute("joinedRoomNumber", joinedRoomNumber);
+    GameStartService startService = gameStartServiceProvider.getIfAvailable();
+    GameStartService.StartView startView = startService == null
+        ? new GameStartService.StartView(false, false, 0)
+        : startService.startView(number, principal == null ? null : principal.getName());
+    model.addAttribute("canStartGame", startView.canStart());
+    model.addAttribute("gameStarted", startView.started());
+    model.addAttribute("startVersion", startView.version());
     return "room";
   }
 
+  @Transactional
   @PostMapping({ "/Enter/{roomNumber}/participants", "/Enter/participants" })
   public String joinRoom(
-      @PathVariable(required = false) String roomNumber,
+      @PathVariable(name = "roomNumber", required = false) String roomNumber,
       Principal principal) {
     if (principal == null) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "login is required");
@@ -45,21 +66,55 @@ public class RoomQueryController {
     }
 
     String participantId = principal.getName();
-    if (repository.existsParticipant(String.valueOf(number), participantId)) {
-      return "redirect:/Enter/" + number;
+    String targetRoomNumber = String.valueOf(number);
+    repository.ensureRoomGate(targetRoomNumber);
+    repository.lockRoomGate(targetRoomNumber);
+    String joinedRoomNumber = repository.findRoomNumberByParticipant(participantId);
+    if (joinedRoomNumber != null) {
+      if (joinedRoomNumber.equals(targetRoomNumber)) {
+        return "redirect:/Enter/" + number;
+      }
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "participant has already joined another room");
     }
 
     try {
-      if (repository.joinIfVacant(String.valueOf(number), participantId, participantId) == 0) {
+      if (repository.joinIfVacant(targetRoomNumber, participantId, participantId) == 0) {
+        joinedRoomNumber = repository.findRoomNumberByParticipant(participantId);
+        if (targetRoomNumber.equals(joinedRoomNumber)) {
+          return "redirect:/Enter/" + number;
+        }
+        if (joinedRoomNumber != null) {
+          throw new ResponseStatusException(HttpStatus.CONFLICT, "participant has already joined another room");
+        }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "room is full");
       }
     } catch (DuplicateKeyException exception) {
-      if (repository.existsParticipant(String.valueOf(number), participantId)) {
+      joinedRoomNumber = repository.findRoomNumberByParticipant(participantId);
+      if (targetRoomNumber.equals(joinedRoomNumber)) {
         return "redirect:/Enter/" + number;
+      }
+      if (joinedRoomNumber != null) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "participant has already joined another room",
+            exception);
       }
       throw new ResponseStatusException(HttpStatus.CONFLICT, "room is full", exception);
     }
 
+    return "redirect:/Enter/" + number;
+  }
+
+  @PostMapping("/Enter/{roomNumber}/start")
+  public String startGame(@PathVariable String roomNumber, Principal principal,
+      @org.springframework.web.bind.annotation.RequestParam(defaultValue = "0") int version) {
+    if (principal == null) {
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "login is required");
+    }
+    int number = parseRoomNumber(roomNumber);
+    GameStartService startService = gameStartServiceProvider.getIfAvailable();
+    if (startService == null) {
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "game start service is unavailable");
+    }
+    startService.start(number, principal.getName(), version);
     return "redirect:/Enter/" + number;
   }
 
