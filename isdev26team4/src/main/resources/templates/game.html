@@ -4,16 +4,94 @@
   <meta charset="UTF-8">
   <title>大学すごろく盤面 - Team4</title>
   <link rel="stylesheet" th:href="@{/css/game.css}">
+  <style th:if="${isGameMode}">
+    .turn-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .turn-action-btn {
+      padding: 10px 16px; border: none; border-radius: 6px;
+      background-color: #2b6cb0; color: #fff; font-weight: bold; cursor: pointer;
+    }
+    .turn-action-btn:hover { background-color: #2c5282; }
+    .turn-message-box {
+      padding: 12px 16px; border-radius: 8px;
+      background-color: #ebf8ff; border: 1px solid #90cdf4; color: #2a4365;
+    }
+    .finished-banner {
+      padding: 14px 18px; border-radius: 8px;
+      background-color: #f0fff4; border: 2px solid #48bb78; color: #22543d;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .result-link-btn {
+      display: inline-block; padding: 8px 14px; border-radius: 6px;
+      background-color: #2f855a; color: #fff; text-decoration: none; font-weight: bold;
+    }
+    .stats-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    .stats-table th, .stats-table td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
+    .stats-table th { background-color: #f7fafc; }
+    .header-meta { display: flex; align-items: center; gap: 12px; }
+    .month-badge {
+      background-color: #edf2f7; color: #2d3748;
+      padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 14px;
+    }
+  </style>
 </head>
 <body>
   <header class="game-header">
     <h1>大学すごろく</h1>
-    <div class="turn-banner" id="turn-info">
-      現在のターン: <span class="turn-player-name" th:text="${currentTurnPlayer.name}">プレイヤー1</span> の手番
+    <div class="header-meta">
+      <span class="month-badge" th:if="${isGameMode}">
+        <span th:text="${gameMonth}">1</span>か月目 (<span th:text="${gameStatus}">PLAYING</span>)
+      </span>
+      <div class="turn-banner" id="turn-info">
+        <th:block th:if="${!isGameMode or (!isFinished and !isWaiting)}">
+          現在のターン: <span class="turn-player-name" th:text="${currentTurnPlayer.name}">プレイヤー1</span> の手番
+        </th:block>
+        <th:block th:if="${isGameMode and isFinished}">
+          状態: <span class="turn-player-name">試合終了</span>
+        </th:block>
+        <th:block th:if="${isGameMode and isWaiting}">
+          状態: <span class="turn-player-name">開始待機中</span>
+        </th:block>
+      </div>
     </div>
   </header>
 
   <main class="game-container">
+    <div class="turn-message-box" id="turn-message" th:if="${isGameMode and turnMessage != null}" th:text="${turnMessage}"></div>
+
+    <section class="players-panel" th:if="${isGameMode}">
+      <div th:if="${isFinished}" class="finished-banner" id="finished-banner">
+        <div>
+          <strong>試合が終了しました！</strong> 結果画面で順位と詳細を確認できます。
+        </div>
+        <a class="result-link-btn" th:href="@{/games/{gameId}/result(gameId=${gameId})}">結果画面へ</a>
+      </div>
+
+      <div th:if="${!isFinished and canTakeTurn}">
+        <h2>あなたの手番です — 今月の行動を選んでください</h2>
+        <form th:action="@{/games/{gameId}/turns(gameId=${gameId})}" method="post" class="turn-controls" id="turn-form">
+          <input type="hidden" name="requestId" th:value="${requestId}">
+          <input type="hidden" name="version" th:value="${gameVersion}">
+          <button type="submit" name="action" value="STUDY" class="turn-action-btn">勉強（学力+10・サイコロ）</button>
+          <button type="submit" name="action" value="CIRCLE" class="turn-action-btn">サークル（人脈+1 / 初回3,000円・サイコロ）</button>
+          <button type="submit" name="action" value="PART_TIME" class="turn-action-btn">アルバイト（所持金+20,000円・サイコロ）</button>
+        </form>
+      </div>
+
+      <div th:if="${!isFinished and isWaiting}">
+        <p>
+          この試合はまだ開始されていません。
+          <a th:href="@{/games/{gameId}(gameId=${gameId})}">最新状態を読み込む</a>
+        </p>
+      </div>
+
+      <div th:if="${!isFinished and !isWaiting and !canTakeTurn}">
+        <p>
+          現在は <strong th:text="${currentTurnPlayer.name}">他プレイヤー</strong> の手番です。
+          <a th:href="@{/games/{gameId}(gameId=${gameId})}">最新状態を読み込む</a>
+        </p>
+      </div>
+    </section>
+
     <section class="players-panel">
       <h2>参加者（駒情報）</h2>
       <ul class="player-list">
@@ -22,6 +100,59 @@
           <span class="player-name" th:text="${player.name}">プレイヤー1</span>
           <span class="player-pos">現在位置: <strong th:text="${player.currentSquareId}">1</strong> マス目</span>
           <span class="player-turn-tag" th:if="${player.isTurn}">[手番中]</span>
+        </li>
+      </ul>
+
+      <table class="stats-table" th:if="${isGameMode}">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>参加者</th>
+            <th>種別</th>
+            <th>マス</th>
+            <th>単位</th>
+            <th>学力</th>
+            <th>人脈</th>
+            <th>所持金</th>
+            <th>サークル</th>
+            <th>在籍状態</th>
+            <th>留年回数</th>
+            <th>順位 / 備考</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr th:each="gp : ${gamePlayers}">
+            <td th:text="${gp.playerNumber}">1</td>
+            <td>
+              <span th:text="${gp.displayName}">学生</span>
+              <span th:if="${gp.viewer}">(あなた)</span>
+            </td>
+            <td th:text="${gp.cpu} ? 'CPU' : '人間'">人間</td>
+            <td th:text="${gp.currentSquareId}">1</td>
+            <td th:text="${gp.credits}">0</td>
+            <td th:text="${gp.academic}">50</td>
+            <td th:text="${gp.connections}">0</td>
+            <td th:text="${gp.money} + '円'">10000円</td>
+            <td th:text="${gp.circleMember} ? '参加中' : '未参加'">未参加</td>
+            <td th:text="${gp.enrollmentStatusLabel}">在学中</td>
+            <td th:text="${gp.repeatYears}">0</td>
+            <td>
+              <span th:if="${gp.graduationRank > 0}" th:text="${gp.graduationRank} + '位'">1位</span>
+              <span th:if="${gp.worst}">ワースト</span>
+              <span th:if="${gp.graduationRank == 0 and !gp.worst}">-</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="players-panel" th:if="${isGameMode and latestAssessmentMonth > 0 and !#lists.isEmpty(latestAssessmentSummaries)}">
+      <h2>直近の半期決算結果（<span th:text="${latestAssessmentMonth}">6</span>か月目）</h2>
+      <ul class="player-list">
+        <li th:each="asmt : ${latestAssessmentSummaries}">
+          <strong th:text="${asmt.displayName}">参加者</strong>:
+          <span th:text="${asmt.passedCount}">0</span>/<span th:text="${coursesPerSemester}">8</span> 科目合格
+          （+<span th:text="${asmt.earnedCredits}">0</span>単位）
         </li>
       </ul>
     </section>
