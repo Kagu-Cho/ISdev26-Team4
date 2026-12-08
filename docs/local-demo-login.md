@@ -18,7 +18,23 @@ Windows コマンドプロンプトまたは PowerShell:
 gradlew.bat bootRun --args="--spring.profiles.active=local-demo"
 ```
 
-起動後、ブラウザーで `http://localhost:8080/Enter/1` を開くとログイン画面が表示されます。
+標準設定のポートは `80` です。起動後、ブラウザーで `http://localhost/Enter/1` を開くとログイン画面が表示されます。
+
+ポート `80` が使用できない場合は、起動コマンドに `--server.port=8080` を追加してください。
+
+PortableGit Bash:
+
+```bash
+./gradlew bootRun --args='--spring.profiles.active=local-demo --server.port=8080'
+```
+
+Windows コマンドプロンプトまたは PowerShell:
+
+```powershell
+gradlew.bat bootRun --args="--spring.profiles.active=local-demo --server.port=8080"
+```
+
+この場合は `http://localhost:8080/Enter/1` を開きます。
 
 ## デモ用アカウント
 
