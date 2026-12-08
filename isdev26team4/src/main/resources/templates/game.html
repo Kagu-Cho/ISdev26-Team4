@@ -15,6 +15,11 @@
       padding: 12px 16px; border-radius: 8px;
       background-color: #ebf8ff; border: 1px solid #90cdf4; color: #2a4365;
     }
+    .turn-error-box {
+      padding: 12px 16px; border-radius: 8px;
+      background-color: #fff5f5; border: 1px solid #feb2b2; color: #9b2c2c;
+      font-weight: bold;
+    }
     .finished-banner {
       padding: 14px 18px; border-radius: 8px;
       background-color: #f0fff4; border: 2px solid #48bb78; color: #22543d;
@@ -57,6 +62,7 @@
 
   <main class="game-container">
     <div class="turn-message-box" id="turn-message" th:if="${isGameMode and turnMessage != null}" th:text="${turnMessage}"></div>
+    <div class="turn-error-box" id="turn-error-message" role="alert" th:if="${isGameMode and !#strings.isEmpty(turnErrorMessage)}" th:text="${turnErrorMessage}"></div>
 
     <section class="players-panel" th:if="${isGameMode}">
       <div th:if="${isFinished}" class="finished-banner" id="finished-banner">

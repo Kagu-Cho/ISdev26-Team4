@@ -7,11 +7,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 import java.security.Principal;
 import java.util.List;
@@ -29,15 +33,21 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeansException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.server.ResponseStatusException;
+import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 
 import oit.is.team7.isdev26team4.event.MonthlyActionService;
 import oit.is.team7.isdev26team4.event.MonthlyActionService.MonthlyAction;
@@ -59,6 +69,13 @@ class TurnServiceTest {
 
   private static final Pattern REQUEST_ID_PATTERN = Pattern.compile("name=\"requestId\" value=\"([^\"]+)\"");
   private static final Pattern VERSION_PATTERN = Pattern.compile("name=\"version\" value=\"(\\d+)\"");
+  private static final Pattern CSRF_PATTERN = Pattern.compile("name=\"_csrf\" value=\"([^\"]+)\"");
+
+  @Autowired
+  private WebApplicationContext webApplicationContext;
+
+  @Autowired
+  private ThymeleafViewResolver thymeleafViewResolver;
 
   @Autowired
   private GameRepository gameRepository;
@@ -700,6 +717,481 @@ class TurnServiceTest {
         .andExpect(content().string(containsString("試合が終了しました！")))
         .andExpect(content().string(containsString("/games/" + finishedGameId + "/result")))
         .andExpect(content().string(not(containsString("試合終了 の手番"))));
+  }
+
+  @Test
+  @DisplayName("Issue #42 AC1: 2タブ競合・手番外・終了済み・別操作requestId再利用の409時に最新盤面とエラーメッセージを表示する")
+  void mockMvcPostTurnConflictRendersLatestBoardWithErrorMessage() throws Exception {
+    // 1. 2タブ競合（古い version で送信）: 409 のまま最新フォームを描画し、そのまま次の操作を続行できる
+    List<PlayerState> singleHumanPlayers = List.of(
+        human(p1Id, 1, "alice", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p2Id, 2, "CPU1", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        gameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), singleHumanPlayers, 0));
+
+    // タブ1から正常送信して month=2, version=1 に進める
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "PART_TIME")
+            .param("requestId", "req-tab-1")
+            .param("version", "0"))
+        .andExpect(status().is3xxRedirection())
+        .andExpect(redirectedUrl("/games/" + gameId));
+
+    // タブ2から古い version=0・別 requestId で送信 -> 409 を維持して最新盤面(version=1)とエラーを表示
+    MvcResult staleConflict = mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-tab-2")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(model().attribute("gameVersion", 1L))
+        .andExpect(model().attribute("turnErrorMessage", "試合状態が更新されています。再読み込みしてください"))
+        .andExpect(model().attributeDoesNotExist("turnMessage"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString("role=\"alert\"")))
+        .andExpect(content().string(not(containsString("id=\"turn-message\""))))
+        .andExpect(content().string(containsString("試合状態が更新されています。再読み込みしてください")))
+        .andExpect(content().string(containsString("name=\"version\" value=\"1\"")))
+        .andReturn();
+
+    // 状態は変更されていない
+    GameState afterStale = gameRepository.findById(gameId).orElseThrow();
+    assertEquals(2, afterStale.month());
+    assertEquals(1L, afterStale.version());
+    assertEquals(30000, afterStale.players().get(0).money());
+
+    // 再描画された最新フォームの requestId / version=1 でそのまま操作を続行できる
+    String conflictHtml = staleConflict.getResponse().getContentAsString();
+    String refreshedRequestId = extractGroup(REQUEST_ID_PATTERN, conflictHtml);
+    String refreshedVersion = extractGroup(VERSION_PATTERN, conflictHtml);
+    assertEquals("1", refreshedVersion);
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", refreshedRequestId)
+            .param("version", refreshedVersion))
+        .andExpect(status().is3xxRedirection())
+        .andExpect(redirectedUrl("/games/" + gameId));
+    assertEquals(2L, gameRepository.findById(gameId).orElseThrow().version());
+
+    // 同じ requestId を別アクションで再利用した場合も 409 + 最新盤面表示となり、状態は変わらない
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "CIRCLE")
+            .param("requestId", "req-tab-1")
+            .param("version", "2"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(model().attributeDoesNotExist("turnMessage"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString("role=\"alert\"")))
+        .andExpect(content().string(not(containsString("id=\"turn-message\""))))
+        .andExpect(content().string(containsString("このリクエストIDは別の操作で既に使用されています")));
+    assertEquals(2L, gameRepository.findById(gameId).orElseThrow().version());
+
+    // 2. 他プレイヤー手番での送信 -> 409 でエラーメッセージと最新手番案内を表示し、操作フォームは非表示
+    UUID twoHumanGameId = UUID.randomUUID();
+    List<PlayerState> twoHumanPlayers = List.of(
+        human(p1Id, 1, "alice", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        human(p2Id, 2, "bob", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        twoHumanGameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), twoHumanPlayers, 0));
+
+    mockMvc.perform(post("/games/" + twoHumanGameId + "/turns")
+            .principal(principal("bob"))
+            .param("action", "STUDY")
+            .param("requestId", "req-wrong-turn-view")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(model().attributeDoesNotExist("turnMessage"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString("role=\"alert\"")))
+        .andExpect(content().string(not(containsString("id=\"turn-message\""))))
+        .andExpect(content().string(containsString("現在は他の参加者の手番です")))
+        .andExpect(content().string(containsString("alice表示")))
+        .andExpect(content().string(not(containsString("id=\"turn-form\""))));
+    assertEquals(0L, gameRepository.findById(twoHumanGameId).orElseThrow().version());
+
+    // 3. 開始待機中(WAITING)試合への送信 -> 409 でエラーメッセージと待機案内を表示し、操作フォームは非表示
+    UUID waitingGameId = UUID.randomUUID();
+    gameRepository.insert(new GameState(
+        waitingGameId, GameStatus.WAITING, 1, 0, List.of(p1Id, p2Id, p3Id, p4Id), singleHumanPlayers, 0));
+
+    mockMvc.perform(post("/games/" + waitingGameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-waiting-post")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(model().attributeDoesNotExist("turnMessage"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString("role=\"alert\"")))
+        .andExpect(content().string(not(containsString("id=\"turn-message\""))))
+        .andExpect(content().string(containsString("進行中の試合のみ手番を進められます")))
+        .andExpect(content().string(containsString("開始待機中")))
+        .andExpect(content().string(containsString("この試合はまだ開始されていません")))
+        .andExpect(content().string(not(containsString("id=\"turn-form\""))));
+    assertEquals(0L, gameRepository.findById(waitingGameId).orElseThrow().version());
+
+    // 4. 終了済み(FINISHED)試合への送信 -> 409 でエラーメッセージと終了バナー・結果リンクを表示し、操作フォームは非表示
+    UUID finishedGameId = UUID.randomUUID();
+    List<PlayerState> finishedPlayers = List.of(
+        new PlayerState(p1Id, 1, "alice", "alice表示", 100, 130, 50, 5, 10000,
+            false, false, EnrollmentStatus.GRADUATED, 0, true, 5, 1, false, 6),
+        new PlayerState(p2Id, 2, null, "CPU1", 100, 128, 50, 5, 10000,
+            true, false, EnrollmentStatus.GRADUATED, 0, true, 5, 2, false, 6),
+        new PlayerState(p3Id, 3, null, "CPU2", 100, 126, 50, 5, 10000,
+            true, false, EnrollmentStatus.GRADUATED, 0, true, 5, 3, false, 6),
+        new PlayerState(p4Id, 4, null, "CPU3", 95, 110, 50, 5, 10000,
+            true, false, EnrollmentStatus.REMEDIAL, 1, true, 5, 0, true, 6));
+    gameRepository.insert(new GameState(
+        finishedGameId, GameStatus.FINISHED, 6, 0, List.of(p1Id, p2Id, p3Id, p4Id), finishedPlayers, 0));
+
+    mockMvc.perform(post("/games/" + finishedGameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-finished-post")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(model().attributeDoesNotExist("turnMessage"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString("role=\"alert\"")))
+        .andExpect(content().string(not(containsString("id=\"turn-message\""))))
+        .andExpect(content().string(containsString("進行中の試合のみ手番を進められます")))
+        .andExpect(content().string(containsString("試合が終了しました！")))
+        .andExpect(content().string(containsString("/games/" + finishedGameId + "/result")))
+        .andExpect(content().string(not(containsString("id=\"turn-form\""))));
+    assertEquals(0L, gameRepository.findById(finishedGameId).orElseThrow().version());
+
+    // 5. 卒業済み(GRADUATED)参加者が手番保持の不整合状態でも 409 でエラー表示され、操作フォームは非表示
+    UUID graduatedTurnGameId = UUID.randomUUID();
+    List<PlayerState> graduatedTurnPlayers = List.of(
+        new PlayerState(p1Id, 1, "alice", "alice表示", 100, 130, 50, 5, 10000,
+            false, false, EnrollmentStatus.GRADUATED, 0, true, 5, 1, false, 6),
+        cpu(p2Id, 2, "CPU1", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        graduatedTurnGameId, GameStatus.PLAYING, 7, 1, List.of(p1Id, p2Id, p3Id, p4Id), graduatedTurnPlayers, 0));
+
+    mockMvc.perform(post("/games/" + graduatedTurnGameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-graduated-post")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(model().attributeDoesNotExist("turnMessage"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString("卒業済みの参加者は行動できません")))
+        .andExpect(content().string(not(containsString("id=\"turn-form\""))));
+    assertEquals(0L, gameRepository.findById(graduatedTurnGameId).orElseThrow().version());
+  }
+
+  @Test
+  @DisplayName("Issue #42 AC1: 409エラー理由のnull/空白フォールバックとth:textによるHTMLエスケープを確認する")
+  void mockMvcConflictFallbackMessageAndHtmlEscaping() throws Exception {
+    List<PlayerState> players = List.of(
+        human(p1Id, 1, "alice", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p2Id, 2, "CPU1", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        gameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+
+    String fallbackMessage = "他の操作と競合したため処理を完了できませんでした。最新状態を確認してください";
+
+    // reason が null の 409 -> フォールバック文言を表示
+    MockMvc nullReasonMvc = buildStandaloneBoardMvc(
+        new ThrowingTurnService(new ResponseStatusException(HttpStatus.CONFLICT)));
+    nullReasonMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-null-reason")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString(fallbackMessage)));
+
+    // reason が空白のみの 409 -> フォールバック文言を表示
+    MockMvc blankReasonMvc = buildStandaloneBoardMvc(
+        new ThrowingTurnService(new ResponseStatusException(HttpStatus.CONFLICT, "   ")));
+    blankReasonMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-blank-reason")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString(fallbackMessage)));
+
+    // reason に HTML タグが含まれる 409 -> th:text により安全にエスケープされる
+    MockMvc xssReasonMvc = buildStandaloneBoardMvc(
+        new ThrowingTurnService(new ResponseStatusException(HttpStatus.CONFLICT, "<script>alert(1)</script>")));
+    xssReasonMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-xss-reason")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(content().string(containsString("&lt;script&gt;alert(1)&lt;/script&gt;")))
+        .andExpect(content().string(not(containsString("<script>alert(1)</script>"))));
+  }
+
+  @Test
+  @DisplayName("Issue #42 AC1: Spring Security有効時の409再描画フォームにCSRFトークンが埋め込まれ再送信できる")
+  void mockMvcWithSpringSecurityPreservesCsrfTokenOnConflictAndAllowsResubmit() throws Exception {
+    List<PlayerState> players = List.of(
+        human(p1Id, 1, "alice", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p2Id, 2, "CPU1", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        gameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+
+    MockMvc securedMockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+        .apply(springSecurity())
+        .build();
+    MockHttpSession session = new MockHttpSession();
+
+    // 実ブラウザと同様に GET /games/{gameId} で本番の CSRF トークンをセッションに発行する
+    MvcResult initialGet = securedMockMvc.perform(get("/games/" + gameId)
+            .session(session)
+            .with(user("alice")))
+        .andExpect(status().isOk())
+        .andReturn();
+    String initialHtml = initialGet.getResponse().getContentAsString();
+    String initialCsrf = extractGroup(CSRF_PATTERN, initialHtml);
+    String initialRequestId = extractGroup(REQUEST_ID_PATTERN, initialHtml);
+
+    // 1回進めて version=1 にする
+    securedMockMvc.perform(post("/games/" + gameId + "/turns")
+            .session(session)
+            .with(user("alice"))
+            .param("_csrf", initialCsrf)
+            .param("action", "STUDY")
+            .param("requestId", initialRequestId)
+            .param("version", "0"))
+        .andExpect(status().is3xxRedirection());
+    assertEquals(1L, gameRepository.findById(gameId).orElseThrow().version());
+
+    // 古い version=0 で送信 -> 409 で最新盤面が描画され、hidden _csrf がフォームに自動埋め込みされる
+    MvcResult conflictResult = securedMockMvc.perform(post("/games/" + gameId + "/turns")
+            .session(session)
+            .with(user("alice"))
+            .param("_csrf", initialCsrf)
+            .param("action", "STUDY")
+            .param("requestId", "req-sec-stale")
+            .param("version", "0"))
+        .andExpect(status().isConflict())
+        .andExpect(view().name("game"))
+        .andExpect(content().string(containsString("id=\"turn-error-message\"")))
+        .andExpect(content().string(containsString("name=\"_csrf\"")))
+        .andReturn();
+
+    String html = conflictResult.getResponse().getContentAsString();
+    String csrfToken = extractGroup(CSRF_PATTERN, html);
+    String refreshedRequestId = extractGroup(REQUEST_ID_PATTERN, html);
+    String refreshedVersion = extractGroup(VERSION_PATTERN, html);
+    assertEquals("1", refreshedVersion);
+
+    // 409 画面のフォームに埋め込まれた _csrf・requestId・version でそのまま再送信すると成功する
+    securedMockMvc.perform(post("/games/" + gameId + "/turns")
+            .session(session)
+            .with(user("alice"))
+            .param("_csrf", csrfToken)
+            .param("action", "PART_TIME")
+            .param("requestId", refreshedRequestId)
+            .param("version", refreshedVersion))
+        .andExpect(status().is3xxRedirection())
+        .andExpect(redirectedUrl("/games/" + gameId));
+    assertEquals(2L, gameRepository.findById(gameId).orElseThrow().version());
+  }
+
+  @Test
+  @DisplayName("Issue #42 AC2: POST /games/{gameId}/turns の 401/403/404/400 エラーが維持され状態が変更されない")
+  void mockMvcPostTurnPreservesAuthAuthorizationNotFoundAndBadRequestErrors() throws Exception {
+    List<PlayerState> players = List.of(
+        human(p1Id, 1, "alice", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p2Id, 2, "CPU1", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        gameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+
+    // 401 Unauthorized（未ログイン・盤面情報を漏らさない）
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .param("action", "STUDY")
+            .param("requestId", "req-unauth")
+            .param("version", "0"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(content().string(not(containsString("alice表示"))))
+        .andExpect(content().string(not(containsString("id=\"turn-error-message\""))));
+
+    // 403 Forbidden（部外者・盤面情報を漏らさない）
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("outsider"))
+            .param("action", "STUDY")
+            .param("requestId", "req-outsider")
+            .param("version", "0"))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(not(containsString("alice表示"))))
+        .andExpect(content().string(not(containsString("id=\"turn-error-message\""))));
+
+    // 404 Not Found（存在しない試合ID）
+    mockMvc.perform(post("/games/" + UUID.randomUUID() + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-notfound")
+            .param("version", "0"))
+        .andExpect(status().isNotFound())
+        .andExpect(content().string(not(containsString("id=\"turn-error-message\""))));
+
+    // 400 Bad Request（不正アクション・必須パラメータ欠落・空白 requestId・負/非数値 version・不正UUID）
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "UNKNOWN")
+            .param("requestId", "req-bad-action")
+            .param("version", "0"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("requestId", "req-missing-action")
+            .param("version", "0"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("version", "0"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-missing-ver"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "   ")
+            .param("version", "0"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-neg-ver")
+            .param("version", "-1"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-nan-ver")
+            .param("version", "abc"))
+        .andExpect(status().isBadRequest());
+    mockMvc.perform(post("/games/not-a-uuid/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-bad-uuid")
+            .param("version", "0"))
+        .andExpect(status().isBadRequest());
+
+    // 状態は一切変更されていない
+    assertEquals(0L, gameRepository.findById(gameId).orElseThrow().version());
+
+    // 正常実行後に部外者が同一 requestId を再利用しても盤面 HTML は返らず 403 になる
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-alice-valid")
+            .param("version", "0"))
+        .andExpect(status().is3xxRedirection());
+    mockMvc.perform(post("/games/" + gameId + "/turns")
+            .principal(principal("outsider"))
+            .param("action", "STUDY")
+            .param("requestId", "req-alice-valid")
+            .param("version", "1"))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(not(containsString("alice表示"))))
+        .andExpect(content().string(not(containsString("id=\"turn-error-message\""))));
+
+    // CPU手番への直接操作は 403 のまま維持される
+    UUID cpuTurnGameId = UUID.randomUUID();
+    gameRepository.insert(new GameState(
+        cpuTurnGameId, GameStatus.PLAYING, 1, 2, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+    mockMvc.perform(post("/games/" + cpuTurnGameId + "/turns")
+            .principal(principal("alice"))
+            .param("action", "STUDY")
+            .param("requestId", "req-cpu-direct")
+            .param("version", "0"))
+        .andExpect(status().isForbidden())
+        .andExpect(content().string(not(containsString("id=\"turn-error-message\""))));
+    assertEquals(0L, gameRepository.findById(cpuTurnGameId).orElseThrow().version());
+  }
+
+  private MockMvc buildStandaloneBoardMvc(TurnService turnServiceStub) {
+    BoardController controller = new BoardController(
+        boardSquareRepository,
+        singleObjectProvider(turnServiceStub),
+        singleObjectProvider(gameRepository));
+    return MockMvcBuilders.standaloneSetup(controller)
+        .setViewResolvers((viewName, locale) -> thymeleafViewResolver.resolveViewName(viewName, locale))
+        .build();
+  }
+
+  private static <T> ObjectProvider<T> singleObjectProvider(T instance) {
+    return new ObjectProvider<>() {
+      @Override
+      public T getObject() throws BeansException {
+        return instance;
+      }
+
+      @Override
+      public T getObject(Object... args) throws BeansException {
+        return instance;
+      }
+
+      @Override
+      public T getIfAvailable() throws BeansException {
+        return instance;
+      }
+
+      @Override
+      public T getIfUnique() throws BeansException {
+        return instance;
+      }
+    };
+  }
+
+  private final class ThrowingTurnService extends TurnService {
+    private final RuntimeException exceptionToThrow;
+
+    ThrowingTurnService(RuntimeException exceptionToThrow) {
+      super(
+          gameRepository,
+          new MovementService(new SequenceRandom(new int[] { 1 }, new double[] { 0.0 }), boardSquareRepository),
+          monthlyActionService,
+          new SemesterExamService(new SequenceRandom(new int[] { 0 }, new double[] { 0.0 })),
+          graduationService,
+          new SequenceRandom(new int[] { 0 }, new double[] { 0.0 }));
+      this.exceptionToThrow = exceptionToThrow;
+    }
+
+    @Override
+    public TurnExecutionResult executeTurn(
+        UUID targetGameId, String loginName, MonthlyAction action, String requestId, long expectedVersion) {
+      throw exceptionToThrow;
+    }
   }
 
   private static String extractGroup(Pattern pattern, String text) {

@@ -51,6 +51,9 @@ public class TurnService {
   public static final int FINISH_GRADUATED_THRESHOLD = 3;
   public static final int MAX_REQUEST_ID_LENGTH = 128;
   private static final int MONTHS_PER_ACADEMIC_YEAR = 12;
+  // 人間参加者が全員卒業した後に残ったCPU同士の留年が極端に長引き、この上限を超過した場合は
+  // 無限ループ防止のため IllegalStateException（HTTP 500・状態未保存）となる。
+  // 通常の合格率・パラメータ設計では発生確率が極めて低い前提の安全弁。
   private static final int MAX_CONSECUTIVE_CPU_STEPS = 2000;
   private static final int MAX_SUMMARY_EVENTS = 12;
   private static final int SUMMARY_HEAD_EVENTS = 3;

@@ -1,5 +1,6 @@
 package oit.is.team7.isdev26team4.game;
 
+import jakarta.servlet.http.HttpServletResponse;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -128,6 +129,54 @@ public class BoardController {
       Principal principal,
       Model model) {
     String loginName = requireLoginName(principal);
+    populateGameBoard(gameId, loginName, model);
+    return "game";
+  }
+
+  @PostMapping("/games/{gameId}/turns")
+  public String submitTurn(
+      @PathVariable("gameId") UUID gameId,
+      @RequestParam(name = "action", required = false) String actionParam,
+      @RequestParam(name = "requestId", required = false) String requestId,
+      @RequestParam(name = "version", required = false) Long version,
+      Principal principal,
+      Model model,
+      HttpServletResponse response,
+      RedirectAttributes redirectAttributes) {
+    String loginName = requireLoginName(principal);
+    MonthlyAction action = parseAction(actionParam);
+    if (requestId == null || requestId.isBlank()
+        || requestId.trim().length() > TurnService.MAX_REQUEST_ID_LENGTH
+        || version == null || version < 0) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "リクエストIDとversionが不正です");
+    }
+
+    TurnService turnService = requireTurnService();
+    TurnExecutionResult result;
+    try {
+      result = turnService.executeTurn(gameId, loginName, action, requestId.trim(), version);
+    } catch (ResponseStatusException ex) {
+      if (ex.getStatusCode().value() == HttpStatus.CONFLICT.value()) {
+        populateGameBoard(gameId, loginName, model);
+        String errorMessage = (ex.getReason() != null && !ex.getReason().isBlank())
+            ? ex.getReason()
+            : "他の操作と競合したため処理を完了できませんでした。最新状態を確認してください";
+        model.addAttribute("turnErrorMessage", errorMessage);
+        response.setStatus(HttpStatus.CONFLICT.value());
+        return "game";
+      }
+      throw ex;
+    }
+
+    if (result.idempotentReplay()) {
+      redirectAttributes.addFlashAttribute("turnMessage", "すでに処理済みの操作です: " + result.summaryMessage());
+    } else {
+      redirectAttributes.addFlashAttribute("turnMessage", result.summaryMessage());
+    }
+    return "redirect:/games/" + gameId;
+  }
+
+  private void populateGameBoard(UUID gameId, String loginName, Model model) {
     GameRepository gameRepository = requireGameRepository();
 
     GameState state = gameRepository.findById(gameId)
@@ -189,6 +238,7 @@ public class BoardController {
     boolean canTakeTurn = state.status() == GameStatus.PLAYING
         && activePlayerState != null
         && !activePlayerState.cpu()
+        && activePlayerState.enrollmentStatus() != EnrollmentStatus.GRADUATED
         && viewer.participantId().equals(activePlayerState.participantId());
 
     int latestAssessmentMonth = state.players().stream()
@@ -216,35 +266,6 @@ public class BoardController {
     model.addAttribute("coursesPerSemester", SemesterExamService.COURSES_PER_SEMESTER);
     model.addAttribute("latestAssessmentMonth", latestAssessmentMonth);
     model.addAttribute("latestAssessmentSummaries", latestAssessmentSummaries);
-
-    return "game";
-  }
-
-  @PostMapping("/games/{gameId}/turns")
-  public String submitTurn(
-      @PathVariable("gameId") UUID gameId,
-      @RequestParam(name = "action", required = false) String actionParam,
-      @RequestParam(name = "requestId", required = false) String requestId,
-      @RequestParam(name = "version", required = false) Long version,
-      Principal principal,
-      RedirectAttributes redirectAttributes) {
-    String loginName = requireLoginName(principal);
-    MonthlyAction action = parseAction(actionParam);
-    if (requestId == null || requestId.isBlank()
-        || requestId.trim().length() > TurnService.MAX_REQUEST_ID_LENGTH
-        || version == null || version < 0) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "リクエストIDとversionが不正です");
-    }
-
-    TurnService turnService = requireTurnService();
-    TurnExecutionResult result = turnService.executeTurn(gameId, loginName, action, requestId.trim(), version);
-
-    if (result.idempotentReplay()) {
-      redirectAttributes.addFlashAttribute("turnMessage", "すでに処理済みの操作です: " + result.summaryMessage());
-    } else {
-      redirectAttributes.addFlashAttribute("turnMessage", result.summaryMessage());
-    }
-    return "redirect:/games/" + gameId;
   }
 
   private GameRepository requireGameRepository() {
