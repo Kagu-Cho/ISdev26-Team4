@@ -17,6 +17,9 @@
       <button type="submit">ゲーム開始</button>
     </form>
     <p th:if="${gameStarted}">ゲームは開始済みです。</p>
+    <p th:if="${canViewGame}">
+      <a th:href="@{/games/{gameId}(gameId=${gameId})}">盤面へ移動</a>
+    </p>
     <form th:if="${canJoinRoom}" th:action="@{/Enter/{roomNumber}/participants(roomNumber=${roomNumber})}"
       method="post">
       <input type="hidden" th:if="${_csrf != null}" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">

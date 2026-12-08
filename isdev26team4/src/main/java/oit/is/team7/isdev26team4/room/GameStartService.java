@@ -25,7 +25,7 @@ public class GameStartService {
     this.gameRepository = gameRepository;
   }
 
-  public record StartView(boolean canStart, boolean started, int version) {
+  public record StartView(boolean canStart, boolean started, int version, String gameId) {
   }
 
   public StartView startView(int roomNumber, String participantId) {
@@ -42,11 +42,12 @@ public class GameStartService {
     boolean started = game != null && game.status() != GameStatus.WAITING;
     boolean canStart = participantId != null && participantId.equals(creatorId)
         && !started && !participants.isEmpty();
-    return new StartView(canStart, started, game == null ? 0 : Math.toIntExact(game.version()));
+    return new StartView(canStart, started, game == null ? 0 : Math.toIntExact(game.version()),
+        roomGame == null ? null : roomGame.gameId());
   }
 
   @Transactional
-  public void start(int roomNumber, String participantId, int expectedVersion) {
+  public String start(int roomNumber, String participantId, int expectedVersion) {
     String room = String.valueOf(roomNumber);
     repository.ensureRoomGate(room);
     repository.lockRoomGate(room);
@@ -105,5 +106,6 @@ public class GameStartService {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "game state changed while starting");
     }
     repository.createRoomGame(room, gameId.toString(), creatorId);
+    return gameId.toString();
   }
 }
