@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 import java.security.Principal;
 import java.util.List;
@@ -55,21 +56,25 @@ class GameStartServiceTest {
   void authorizedCreatorStartsAndCpuFillsRemainingSeats(int humanCount) throws Exception {
     List<String> humans = addHumans(humanCount);
 
-    mockMvc.perform(post("/Enter/" + ROOM_NUMBER + "/start")
+    var startResult = mockMvc.perform(post("/Enter/" + ROOM_NUMBER + "/start")
         .principal(principal(humans.getFirst()))
         .param("version", "0"))
         .andExpect(status().is3xxRedirection())
-        .andExpect(redirectedUrl("/Enter/" + ROOM_NUMBER));
+        .andReturn();
 
     assertEquals(4, repository.countParticipants(ROOM_NUMBER));
     assertEquals(4 - humanCount, countCpuParticipants());
     RoomRepository.RoomGame roomGame = repository.findRoomGame(ROOM_NUMBER);
+    assertEquals("/games/" + roomGame.gameId(), startResult.getResponse().getRedirectedUrl());
     GameRepository.GameState game = gameRepository.findById(java.util.UUID.fromString(roomGame.gameId()))
         .orElseThrow();
     assertEquals("PLAYING", game.status().name());
     assertEquals(1, game.version());
     assertEquals(4, game.players().size());
     assertEquals(4 - humanCount, game.players().stream().filter(GameRepository.PlayerState::cpu).count());
+    mockMvc.perform(get("/games/" + roomGame.gameId()).principal(principal(humans.getFirst())))
+        .andExpect(status().isOk())
+        .andExpect(view().name("game"));
 
     List<RoomRepository.RoomParticipant> ordered = repository.findParticipants(ROOM_NUMBER);
     for (int index = 0; index < humanCount; index++) {
@@ -143,6 +148,23 @@ class GameStartServiceTest {
     mockMvc.perform(get("/Enter/" + ROOM_NUMBER).principal(principal("human-2")))
         .andExpect(status().isOk())
         .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("ゲーム開始"))));
+  }
+
+  @Test
+  void startedRoomShowsBoardLinkToOtherHumanParticipants() throws Exception {
+    addHumans(2);
+    mockMvc.perform(post("/Enter/" + ROOM_NUMBER + "/start")
+        .principal(principal("human-1"))
+        .param("version", "0"))
+        .andExpect(status().is3xxRedirection());
+    String gameId = repository.findRoomGame(ROOM_NUMBER).gameId();
+
+    mockMvc.perform(get("/Enter/" + ROOM_NUMBER).principal(principal("human-2")))
+        .andExpect(status().isOk())
+        .andExpect(content().string(org.hamcrest.Matchers.containsString("href=\"/games/" + gameId + "\"")));
+    mockMvc.perform(get("/games/" + gameId).principal(principal("human-2")))
+        .andExpect(status().isOk())
+        .andExpect(view().name("game"));
   }
 
   private List<String> addHumans(int count) {

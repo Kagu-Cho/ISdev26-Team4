@@ -42,10 +42,13 @@ public class RoomQueryController {
     model.addAttribute("joinedRoomNumber", joinedRoomNumber);
     GameStartService startService = gameStartServiceProvider.getIfAvailable();
     GameStartService.StartView startView = startService == null
-        ? new GameStartService.StartView(false, false, 0)
+        ? new GameStartService.StartView(false, false, 0, null)
         : startService.startView(number, principal == null ? null : principal.getName());
     model.addAttribute("canStartGame", startView.canStart());
     model.addAttribute("gameStarted", startView.started());
+    model.addAttribute("gameId", startView.gameId());
+    model.addAttribute("canViewGame", startView.started() && startView.gameId() != null
+        && String.valueOf(number).equals(joinedRoomNumber));
     model.addAttribute("startVersion", startView.version());
     return "room";
   }
@@ -114,8 +117,8 @@ public class RoomQueryController {
     if (startService == null) {
       throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "game start service is unavailable");
     }
-    startService.start(number, principal.getName(), version);
-    return "redirect:/Enter/" + number;
+    String gameId = startService.start(number, principal.getName(), version);
+    return "redirect:/games/" + gameId;
   }
 
   private RoomView roomView(int roomNumber) {
