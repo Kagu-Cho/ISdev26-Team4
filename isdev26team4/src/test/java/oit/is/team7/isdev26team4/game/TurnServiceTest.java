@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.security.Principal;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -114,11 +115,16 @@ class TurnServiceTest {
 
   private TurnService newFixedTurnService(int fixedDice, int fixedCpuActionIdx, double fixedExchangeRoll,
       double fixedExamRoll) {
+    return newFixedTurnService(gameRepository, fixedDice, fixedCpuActionIdx, fixedExchangeRoll, fixedExamRoll);
+  }
+
+  private TurnService newFixedTurnService(GameRepository repository, int fixedDice, int fixedCpuActionIdx,
+      double fixedExchangeRoll, double fixedExamRoll) {
     RandomGenerator diceRng = new SequenceRandom(new int[] { fixedDice }, new double[] { 0.0 });
     RandomGenerator examRng = new SequenceRandom(new int[] { 0 }, new double[] { fixedExamRoll });
     RandomGenerator turnRng = new SequenceRandom(new int[] { fixedCpuActionIdx }, new double[] { fixedExchangeRoll });
     return new TurnService(
-        gameRepository,
+        repository,
         new MovementService(diceRng, boardSquareRepository),
         monthlyActionService,
         new SemesterExamService(examRng),
@@ -405,6 +411,112 @@ class TurnServiceTest {
         () -> service.executeTurn(gameId, "bob", MonthlyAction.PART_TIME, "req-idem", 1));
     assertEquals(HttpStatus.CONFLICT, diffUserEx.getStatusCode());
   }
+
+    @Test
+    @DisplayName("Issue #57 AC1: 初回履歴確認後に先行保存された同一requestIdを冪等リプレイする")
+    void concurrentReplayIsResolvedBeforeUpdatedTurnValidation() throws Exception {
+        List<PlayerState> players = List.of(
+                human(p1Id, 1, "alice", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+                human(p2Id, 2, "bob", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+                cpu(p3Id, 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+                cpu(p4Id, 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+        gameRepository.insert(new GameState(
+                gameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+
+        String requestId = "req-concurrent-fixed-order";
+        CoordinatedGameRepository coordinatedRepository = new CoordinatedGameRepository(
+                jdbcTemplate, gameRepository, requestId);
+        TurnService service = newFixedTurnService(coordinatedRepository, 2, 0, 0.90, 0.0);
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            Future<TurnExecutionResult> delayedReplay = executor.submit(
+                    () -> service.executeTurn(gameId, "alice", MonthlyAction.PART_TIME, requestId, 0));
+            try {
+                assertTrue(coordinatedRepository.firstLookupPaused.await(5, TimeUnit.SECONDS),
+                        "後続リクエストが初回履歴確認後に停止すること");
+
+                Future<TurnExecutionResult> firstExecution = executor.submit(
+                        () -> service.executeTurn(gameId, "alice", MonthlyAction.PART_TIME, requestId, 0));
+                TurnExecutionResult executed = firstExecution.get(5, TimeUnit.SECONDS);
+                assertFalse(executed.idempotentReplay());
+                assertTrue(coordinatedRepository.firstUpdateCommitted.await(5, TimeUnit.SECONDS),
+                        "先行リクエストの保存が完了すること");
+            } finally {
+                coordinatedRepository.releaseFirstLookup.countDown();
+            }
+
+            TurnExecutionResult replayed = delayedReplay.get(5, TimeUnit.SECONDS);
+            assertTrue(replayed.idempotentReplay());
+            assertEquals(1, coordinatedRepository.successfulUpdates.get());
+
+            GameState saved = gameRepository.findById(gameId).orElseThrow();
+            assertEquals(1L, saved.version());
+            assertEquals(30000, saved.players().getFirst().money());
+
+            UUID otherGameId = UUID.randomUUID();
+            List<UUID> otherPlayerIds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+            List<PlayerState> otherPlayers = List.of(
+                    human(otherPlayerIds.get(0), 1, "alice", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+                    human(otherPlayerIds.get(1), 2, "bob", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+                    cpu(otherPlayerIds.get(2), 3, "CPU2", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+                    cpu(otherPlayerIds.get(3), 4, "CPU3", 1, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+            gameRepository.insert(new GameState(otherGameId, GameStatus.PLAYING, 1, 1,
+                    otherPlayerIds, otherPlayers, 0));
+            ResponseStatusException differentEndpoint = assertThrows(ResponseStatusException.class,
+                    () -> service.executeTurn(otherGameId, "alice", MonthlyAction.PART_TIME, requestId, 0));
+            assertEquals(HttpStatus.CONFLICT, differentEndpoint.getStatusCode());
+            assertEquals(0L, gameRepository.findById(otherGameId).orElseThrow().version());
+        }
+    }
+
+    private static final class CoordinatedGameRepository extends GameRepository {
+        private final GameRepository delegate;
+        private final String coordinatedRequestId;
+        private final AtomicInteger requestLookups = new AtomicInteger();
+        private final AtomicInteger successfulUpdates = new AtomicInteger();
+        private final CountDownLatch firstLookupPaused = new CountDownLatch(1);
+        private final CountDownLatch releaseFirstLookup = new CountDownLatch(1);
+        private final CountDownLatch firstUpdateCommitted = new CountDownLatch(1);
+
+        CoordinatedGameRepository(JdbcTemplate jdbcTemplate, GameRepository delegate, String requestId) {
+            super(jdbcTemplate);
+            this.delegate = delegate;
+            this.coordinatedRequestId = requestId;
+        }
+
+        @Override
+        public Optional<GameRepository.RequestRecord> findRequest(String requestId) {
+            Optional<GameRepository.RequestRecord> existing = delegate.findRequest(requestId);
+            if (coordinatedRequestId.equals(requestId) && requestLookups.incrementAndGet() == 1) {
+                firstLookupPaused.countDown();
+                try {
+                    if (!releaseFirstLookup.await(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("初回履歴確認の同期がタイムアウトしました");
+                    }
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("初回履歴確認の同期が中断されました", exception);
+                }
+            }
+            return existing;
+        }
+
+        @Override
+        public Optional<GameState> findById(UUID gameId) {
+            return delegate.findById(gameId);
+        }
+
+        @Override
+        public boolean update(GameState next, long expectedVersion, List<AssessmentRecord> assessments,
+                GameRepository.RequestRecord request) {
+            boolean updated = delegate.update(next, expectedVersion, assessments, request);
+            if (updated && request != null && coordinatedRequestId.equals(request.requestId())) {
+                successfulUpdates.incrementAndGet();
+                firstUpdateCommitted.countDown();
+            }
+            return updated;
+        }
+    }
 
   @Test
   @DisplayName("AC1/AC4/AC5: MockMvcでGET /games/{gameId}とPOST /games/{gameId}/turnsのPRG・再送冪等・認証を確認する")
