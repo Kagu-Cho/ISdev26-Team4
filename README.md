@@ -107,7 +107,7 @@ systemctl --user enable --now isdev26team4-deploy.timer
 
 ブラウザで `http://150.89.233.204/Enter/1` を開き、ログイン画面が出れば完了です。このあと SSH を切断しても動き続けます。
 
-`deploy/` のユニットファイルを変更する PR がマージされたときは、上の `cp` と `systemctl --user daemon-reload` をもう一度実行してください（スクリプト本体の変更は自動で反映されます）。
+`deploy/` のユニットファイルを変更する PR がマージされたときは、上の `cp` と `systemctl --user daemon-reload` をもう一度実行してください。`deploy/poll-and-deploy.sh` の変更は自動で反映されますが、その変更を取り込んだ回はまだ前の版のスクリプトで動き、次のポーリングから新しい版で動きます。
 
 ### 状態とログの確認
 
