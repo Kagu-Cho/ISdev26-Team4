@@ -3,13 +3,49 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ISdev26 Team4</title>
+  <title>大学すごろく</title>
+  <style>
+    body {
+      margin: 0;
+      background: #f3f7fa;
+      color: #18334a;
+      font-family: sans-serif;
+      line-height: 1.8;
+    }
+    main {
+      max-width: 32rem;
+      margin: 8vh auto;
+      padding: clamp(1.25rem, 5vw, 3rem);
+      background: white;
+      border-top: 0.4rem solid #007666;
+    }
+    h1 { margin: 0; }
+    h2 { margin: 1.5rem 0 0; font-size: 1.2rem; }
+    ol { padding-left: 1.5rem; }
+    a {
+      display: block;
+      margin-top: 2rem;
+      padding: 0.75rem;
+      border-radius: 0.5rem;
+      background: #007666;
+      color: white;
+      text-align: center;
+      text-decoration: none;
+      font-weight: bold;
+    }
+    a:hover, a:focus-visible { background: #00574b; }
+  </style>
 </head>
 <body>
   <main>
-    <h1>ISdev26 Team4</h1>
-    <p>情報システム応用演習 チーム4のWebアプリケーションです。</p>
-    <p>Spring Bootのトップページが表示されています。</p>
+    <h1>大学すごろく</h1>
+    <p>4年間で124単位以上を取得して、卒業順位を競おう！</p>
+    <h2>遊び方（1か月の流れ）</h2>
+    <ol>
+      <li>今月の行動を1つ選ぶ。</li>
+      <li>サイコロを振って、出た目の数だけ進む。</li>
+    </ol>
+    <a href="/Enter">ロビーへ進む</a>
   </main>
 </body>
 </html>
