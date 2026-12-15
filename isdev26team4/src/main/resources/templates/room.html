@@ -3,6 +3,7 @@
 
 <head>
   <meta charset="UTF-8">
+  <meta th:if="${alreadyJoinedRoom and !gameStarted}" http-equiv="refresh" content="5">
   <title th:text="${room.roomName}">Room</title>
 </head>
 

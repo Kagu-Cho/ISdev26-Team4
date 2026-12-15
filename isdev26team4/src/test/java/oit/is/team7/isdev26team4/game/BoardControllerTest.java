@@ -2,17 +2,23 @@ package oit.is.team7.isdev26team4.game;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.matchesPattern;
+import static org.hamcrest.Matchers.not;
+import static org.mockito.Mockito.when;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
@@ -21,10 +27,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.ui.ConcurrentModel;
 import org.springframework.ui.Model;
+import org.springframework.web.server.ResponseStatusException;
+import oit.is.team7.isdev26team4.event.MonthlyActionService.MonthlyAction;
+import oit.is.team7.isdev26team4.game.GameRepository.GameState;
+import oit.is.team7.isdev26team4.game.GameRepository.PlayerState;
+import oit.is.team7.isdev26team4.game.MovementService.GameStatus;
+import oit.is.team7.isdev26team4.result.GraduationService.EnrollmentStatus;
 
 @WebMvcTest(BoardController.class)
 @Import(BoardSquareRepository.class)
@@ -38,12 +52,68 @@ class BoardControllerTest {
   @Autowired
   private MockMvc mockMvc;
 
+  @MockitoBean
+  private GameRepository gameRepository;
+
+  @MockitoBean
+  private TurnService turnService;
+
+  private static PlayerState player(int number, String name) {
+    return new PlayerState(UUID.randomUUID(), number, name, name, 1, 0, 0, 0, 0, false, false,
+        EnrollmentStatus.ENROLLED, 0, false, 0, 0, false, 0);
+  }
+
+  @Test
+  void boardRefreshesOnlyWhileWaitingForAnotherPlayer() throws Exception {
+    UUID id = UUID.randomUUID();
+    PlayerState alice = player(1, "alice");
+    PlayerState bob = player(2, "bob");
+    List<UUID> order = List.of(alice.participantId(), bob.participantId());
+    List<PlayerState> players = List.of(alice, bob);
+    when(gameRepository.findById(id)).thenReturn(Optional.of(
+        new GameState(id, GameStatus.PLAYING, 1, 1, order, players, 1)));
+
+    mockMvc.perform(get("/games/{id}", id).principal(() -> "bob"))
+        .andExpect(status().isOk())
+        .andExpect(content().string(matchesPattern("(?s).*<meta http-equiv=\"refresh\"\\s+content=\"5\">.*")));
+
+    mockMvc.perform(get("/games/{id}", id).principal(() -> "alice"))
+        .andExpect(status().isOk())
+        .andExpect(content().string(not(containsString("http-equiv=\"refresh\""))))
+        .andExpect(content().string(containsString("name=\"requestId\"")))
+        .andExpect(content().string(containsString("name=\"version\"")));
+
+    when(gameRepository.findById(id)).thenReturn(Optional.of(
+        new GameState(id, GameStatus.FINISHED, 48, 1, order, players, 2)));
+    mockMvc.perform(get("/games/{id}", id).principal(() -> "bob"))
+        .andExpect(status().isOk())
+        .andExpect(content().string(not(containsString("http-equiv=\"refresh\""))))
+        .andExpect(content().string(containsString("/games/" + id + "/result")));
+  }
+
+  @Test
+  void staleTurnRefreshesTheBoardInsteadOfTheSubmissionUrl() throws Exception {
+    UUID id = UUID.randomUUID();
+    PlayerState alice = player(1, "alice");
+    PlayerState bob = player(2, "bob");
+    when(gameRepository.findById(id)).thenReturn(Optional.of(new GameState(id, GameStatus.PLAYING,
+        1, 2, List.of(alice.participantId(), bob.participantId()), List.of(alice, bob), 2)));
+    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "old", 1L))
+        .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
+
+    mockMvc.perform(post("/games/{id}/turns", id).principal(() -> "alice")
+        .param("action", "STUDY").param("requestId", "old").param("version", "1"))
+        .andExpect(status().isConflict())
+        .andExpect(content().string(containsString("content=\"5;url=/games/" + id + "\"")));
+  }
+
   @Test
   @DisplayName("AC1: 盤面を開いたとき100マス以上のマップと4人の駒、および接続線データが表示される")
   void testBoardDisplaysAtLeast100SquaresAnd4Players() throws Exception {
     MvcResult result = mockMvc.perform(get("/game"))
         .andExpect(status().isOk())
         .andExpect(view().name("game"))
+        .andExpect(content().string(not(containsString("http-equiv=\"refresh\""))))
         .andExpect(model().attributeExists("squares", "trackPoints", "players", "currentTurnPlayer"))
         .andExpect(model().attribute("squares", hasSize(100)))
         .andExpect(model().attribute("players", hasSize(4)))
