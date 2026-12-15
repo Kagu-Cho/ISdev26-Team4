@@ -61,7 +61,7 @@ gradlew.bat bootRun
 
 | ファイル | 役割 |
 | --- | --- |
-| `deploy/poll-and-deploy.sh` | `git fetch` → 配置済みコミットとの比較 → 作業ツリーの確認 → `git merge --ff-only` → `./gradlew bootJar` → jar の入れ替え → 再起動 → 起動確認（`http://localhost/Enter/1`）。起動確認に60秒以内に通らなければ前の版の jar に戻す |
+| `deploy/poll-and-deploy.sh` | `git fetch` → 配置済みコミットとの比較 → 作業ツリーの確認 → `git merge --ff-only` → `./gradlew clean bootJar` → jar の入れ替え → 再起動 → 起動確認。起動確認では、再起動後のサービスのプロセスがポート80で待ち受けていて、`http://localhost/Enter/1` でログイン画面が表示されることを確かめる。60秒以内に通らなければ前の版の jar に戻す |
 | `deploy/isdev26team4.service` | アプリ本体。`~/.local/state/isdev26team4/current.jar` を Profile なし・ポート80で起動する |
 | `deploy/isdev26team4-deploy.service` | `poll-and-deploy.sh` を1回実行する |
 | `deploy/isdev26team4-deploy.timer` | 上のサービスを2分ごとに実行する |
@@ -71,10 +71,11 @@ gradlew.bat bootRun
 | ファイル | 内容 |
 | --- | --- |
 | `deploy.log` | 配置ログ（開始・成功・ビルド失敗・起動確認失敗・スキップの理由） |
-| `deployed-commit` | いま動いている jar を作ったコミット ID |
-| `failed-commit` | 配置に失敗したコミット ID。同じコミットは再ビルドせず、新しいコミットを待つ |
-| `current.jar` / `previous.jar` | いまの版と、1つ前の版の jar |
-| `build.log` | 直近の `bootJar` の出力 |
+| `deployed-commit` | 起動確認に通って、いま動いている版のコミット ID |
+| `current.jar` / `current-commit` | いまの版の jar と、それを作ったコミット ID |
+| `previous.jar` / `previous-commit` | 1つ前の（起動確認に通った）版の jar と、そのコミット ID |
+| `failed-commit` | 配置に失敗したコミット ID・試した回数・時刻・種類。ビルド失敗（`build`）は30分おきに最大3回まで試し直す（依存ライブラリの取得失敗など一時的な原因に備えるため）。起動確認の失敗（`startup`）と手動ロールバック（`manual`）は試し直さず、新しいコミットを待つ |
+| `build.log` | 直近の `clean bootJar` の出力 |
 
 次の場合は配置せず、理由を `deploy.log` に書きます。サーバー上の変更は消しません。
 
@@ -118,25 +119,27 @@ tail -n 30 ~/.local/state/isdev26team4/deploy.log   # 配置ログ
 cat ~/.local/state/isdev26team4/deployed-commit     # 配置済みコミット
 journalctl --user -u isdev26team4.service -n 100    # アプリのログ
 journalctl --user -u isdev26team4-deploy.service -n 50  # ポーリングの実行結果
-bash deploy/poll-and-deploy.sh --dry-run            # 次に配置されるかだけを確認（何も変更しない）
+bash deploy/poll-and-deploy.sh --dry-run            # git fetch だけ行い、次に配置されるかを表示する（merge・ビルド・再起動はしない）
 ```
 
 ### 自動配置の停止と再開
 
 再起動すると、インメモリ H2 の試合・ルームのデータは消えます。発表やプレイの途中でマージされると進行中の試合が失われるので、その間は自動配置を止めてください。
 
+`stop` だけではサーバーが再起動したときにタイマーが復活するので、`disable --now` で止めます。
+
 ```bash
-systemctl --user stop isdev26team4-deploy.timer    # 自動配置だけ止める（アプリは動き続ける）
-systemctl --user start isdev26team4-deploy.timer   # 再開する（止めている間のマージは次のポーリングで配置される）
+systemctl --user disable --now isdev26team4-deploy.timer  # 自動配置だけ止める（アプリは動き続ける。サーバーが再起動しても復活しない）
+systemctl --user enable --now isdev26team4-deploy.timer   # 再開する（止めている間のマージは次のポーリングで配置される）
 systemctl --user stop isdev26team4.service         # アプリも止める
 systemctl --user start isdev26team4.service        # アプリを起動する（current.jar の版）
 ```
 
 ### うまくいかないとき
 
-- **ビルドに失敗したコミットをもう一度試したい**: 原因を直したコミットが `main` にマージされれば自動で試します。同じコミットで試し直す場合は `bash deploy/poll-and-deploy.sh --force` を実行します。
+- **ビルドに失敗したコミットをもう一度試したい**: 原因を直したコミットが `main` にマージされれば自動で試します。ビルド失敗は30分おきに最大3回まで自動で試し直します。すぐに試し直す場合は `bash deploy/poll-and-deploy.sh --force` を実行します。
 - **「コミットしていない変更があります」でスキップされる**: `git status` で内容を確認し、不要なら `git restore .` などで戻します（自動では消しません）。
-- **手動で前の版に戻したい**: `cp ~/.local/state/isdev26team4/previous.jar ~/.local/state/isdev26team4/current.jar && systemctl --user restart isdev26team4.service`。
+- **手動で前の版に戻したい**: `bash deploy/poll-and-deploy.sh --rollback` を実行します。jar・`deployed-commit` などの記録をまとめて戻し、戻した版は新しいコミットがマージされるか `--force` を実行するまで自動では配置し直しません。`current.jar` を手で置き換えると記録とずれるので、手で置き換えないでください。
 
 ### リスク
 
