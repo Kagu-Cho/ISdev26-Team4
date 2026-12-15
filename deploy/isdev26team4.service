@@ -1,0 +1,19 @@
+# 共有サーバーでアプリ本体を常駐させる systemd ユーザーサービス（Issue #52）
+# 配置先: ~/.config/systemd/user/isdev26team4.service
+# jar は deploy/poll-and-deploy.sh が ~/.local/state/isdev26team4/current.jar に置く。
+# Profile は指定しない（共有サーバー用の A〜D アカウントでログインする）。
+# ポート80は、java に付与した cap_net_bind_service で sudo なしに使う。
+[Unit]
+Description=ISdev26 Team4 Spring Boot application
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/state/isdev26team4
+ExecStart=/usr/lib/jvm/java-25-amazon-corretto/bin/java -jar %h/.local/state/isdev26team4/current.jar
+Restart=on-failure
+RestartSec=10
+# systemctl stop で SIGTERM を受けて終了したときは正常終了として扱う
+SuccessExitStatus=143
+
+[Install]
+WantedBy=default.target
