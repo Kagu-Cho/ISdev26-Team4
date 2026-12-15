@@ -167,6 +167,12 @@ public class TurnService {
     GameState current = gameRepository.findById(gameId)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "試合が見つかりません"));
 
+    // 初回確認後に同じリクエストが保存された場合、更新後の手番を検証する前に冪等リプレイとして解決する
+    Optional<RequestRecord> requestAfterStateRead = gameRepository.findRequest(normalizedRequestId);
+    if (requestAfterStateRead.isPresent()) {
+      return resolveExistingRequest(gameId, requestAfterStateRead.get(), loginName, endpoint, fingerprint);
+    }
+
     PlayerState viewer = findHumanParticipant(current, loginName)
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "この試合に参加していません"));
 
