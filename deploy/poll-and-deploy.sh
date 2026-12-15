@@ -195,10 +195,12 @@ short() {
 }
 
 # HEALTH_URL がリダイレクト先も含めて 2xx を返すまで待つ
+# Spring Security は Accept: text/html のときだけログイン画面へ転送し、それ以外には 401 を返すため、
+# ブラウザと同じくログイン画面が表示されることを確かめるよう Accept を付ける。
 wait_healthy() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
   while ((SECONDS < deadline)); do
-    if curl -fsL --max-time 5 -o /dev/null "$HEALTH_URL"; then
+    if curl -fsL --max-time 5 -H 'Accept: text/html' -o /dev/null "$HEALTH_URL"; then
       return 0
     fi
     sleep 2
