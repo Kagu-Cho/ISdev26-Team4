@@ -2,6 +2,8 @@
 <html xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
+  <meta th:if="${isGameMode and !isFinished and !canTakeTurn}" http-equiv="refresh"
+        th:content="${turnErrorMessage == null} ? '5' : '5;url=' + @{/games/{id}(id=${gameId})}">
   <title>大学すごろく盤面 - Team4</title>
   <link rel="stylesheet" th:href="@{/css/game.css}">
   <style th:if="${isGameMode}">
