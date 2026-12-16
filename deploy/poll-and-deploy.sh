@@ -22,7 +22,7 @@
 #   HEALTH_TIMEOUT        起動確認を待つ秒数（既定: 60）
 #   BUILD_RETRY_MAX       同じコミットのビルドを試す最大回数（既定: 3）
 #   BUILD_RETRY_INTERVAL  ビルド失敗後、同じコミットを試し直すまでの秒数（既定: 1800）
-#   CHECK_PORT_OWNER      起動確認で、ポートを持つのが再起動後のサービスのプロセスかを確かめる（既定: true）
+#   CHECK_PORT_OWNER      起動確認で、再起動後のサービスのプロセスがポートで起動したかを journal で確かめる（既定: true）
 #
 # 状態ファイル（STATE_DIR 配下）:
 #   deployed-commit   起動確認に通って動いている版のコミット
@@ -192,7 +192,9 @@ main() {
     replace_file "$CURRENT_JAR" "$PREVIOUS_JAR"
     echo "$current_commit" >"$PREVIOUS_COMMIT_FILE"
   elif [[ -f "$CURRENT_JAR" ]]; then
-    echo "current.jar（$(short "${current_commit:-不明}")）は退避しません（起動確認前の版、または今回と同じ版のため）。previous.jar は $(short "$(read_state "$PREVIOUS_COMMIT_FILE")") のままです。"
+    local previous_commit
+    previous_commit="$(read_state "$PREVIOUS_COMMIT_FILE")"
+    echo "current.jar（$(short "${current_commit:-不明}")）は退避しません（起動確認前の版、または今回と同じ版のため）。previous.jar は $(short "${previous_commit:-不明}") のままです。"
   fi
   # ここから先で想定外の失敗が起きたら、on_error が前の版に戻す
   DEPLOY_TARGET="$target"
@@ -291,7 +293,7 @@ main_pid() {
 
 # 次をすべて満たすまで HEALTH_TIMEOUT 秒待つ:
 #   - サービスが active で、MainPID が再起動前と違う（今回起動したプロセスである）
-#   - そのプロセスが APP_PORT で待ち受けている（手動の bootRun などがポートを持っているのではない）
+#   - そのプロセスの journal に APP_PORT で起動したログがある（手動の bootRun などがポートを持っているのではない）
 #   - HEALTH_URL がリダイレクト先も含めて 2xx を返す
 # Spring Security は Accept: text/html のときだけログイン画面へ転送し、それ以外には 401 を返すため、
 # ブラウザと同じくログイン画面が表示されることを確かめるよう Accept を付ける。
@@ -311,20 +313,16 @@ wait_healthy() {
   return 1
 }
 
-# プロセス $1 が APP_PORT で LISTEN しているソケットを持っているか（/proc で確かめる）
+# プロセス $1 自身が APP_PORT で起動したか（そのプロセスの journal に Spring Boot の起動ログがあるか）。
+# java には cap_net_bind_service が付いているため、同じユーザーでも /proc/<pid>/fd や ss -p では
+# ソケットの持ち主を確かめられない。ポートが使用中なら Spring Boot は起動に失敗して終了する。
 owns_port() {
   if [[ "$CHECK_PORT_OWNER" != true ]]; then
     return 0
   fi
-  local pid="$1" port_hex inode
-  port_hex="$(printf '%04X' "$APP_PORT")"
-  for inode in $(awk -v p=":$port_hex" '$2 ~ p"$" && $4 == "0A" { print $10 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null); do
-    # grep -q は途中で読むのをやめ、pipefail の下で ls が SIGPIPE になるため使わない
-    if ls -l "/proc/$pid/fd" 2>/dev/null | grep -F "socket:[$inode]" >/dev/null; then
-      return 0
-    fi
-  done
-  return 1
+  # grep -q は途中で読むのをやめ、pipefail の下で journalctl が SIGPIPE になるため使わない
+  journalctl --user -u "$APP_SERVICE" _PID="$1" -o cat --no-pager 2>/dev/null |
+    grep -F "Tomcat started on port $APP_PORT " >/dev/null
 }
 
 # set -e で止まる前に、どこで失敗したかを残す。jar を入れ替えた後なら前の版に戻す
