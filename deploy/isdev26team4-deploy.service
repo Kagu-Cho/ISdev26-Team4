@@ -1,0 +1,13 @@
+# main の更新を確認して自動配置する systemd ユーザーサービス（Issue #52）
+# 配置先: ~/.config/systemd/user/isdev26team4-deploy.service
+# isdev26team4-deploy.timer から2分ごとに起動される。
+[Unit]
+Description=Poll origin/main and deploy ISdev26 Team4
+
+[Service]
+Type=oneshot
+Environment=JAVA_HOME=/usr/lib/jvm/java-25-amazon-corretto
+Environment=PATH=/usr/lib/jvm/java-25-amazon-corretto/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/bash %h/ISdev26-Team4/deploy/poll-and-deploy.sh
+# 初回は Gradle の依存ライブラリのダウンロードで時間がかかるため長めにする
+TimeoutStartSec=15min
