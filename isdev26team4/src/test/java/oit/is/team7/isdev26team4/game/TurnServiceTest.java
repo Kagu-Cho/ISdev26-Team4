@@ -574,7 +574,9 @@ class TurnServiceTest {
     GameState afterFirstPost = gameRepository.findById(gameId).orElseThrow();
     assertEquals(2, afterFirstPost.month());
     assertEquals(1L, afterFirstPost.version());
-    assertEquals(30000, afterFirstPost.players().get(0).money());
+    // 出目は本物の乱数のため、止まったマス（#64 ハプニング、#65 良い・悪いマス）で所持金が変わりうる。
+    // ここでは二重送信で所持金が変わらないことだけを確かめる
+    int moneyAfterFirstPost = afterFirstPost.players().get(0).money();
 
     // 同じ requestId + 古い version で二重送信しても 302 リダイレクトされ、状態は二重進行しない
     mockMvc.perform(post("/games/" + gameId + "/turns")
@@ -588,7 +590,7 @@ class TurnServiceTest {
     GameState afterDuplicatePost = gameRepository.findById(gameId).orElseThrow();
     assertEquals(2, afterDuplicatePost.month());
     assertEquals(1L, afterDuplicatePost.version());
-    assertEquals(30000, afterDuplicatePost.players().get(0).money());
+    assertEquals(moneyAfterFirstPost, afterDuplicatePost.players().get(0).money());
 
     // 既存 /game プレビューも引き続き 200 OK
     mockMvc.perform(get("/game"))
@@ -853,6 +855,8 @@ class TurnServiceTest {
             .param("version", "0"))
         .andExpect(status().is3xxRedirection())
         .andExpect(redirectedUrl("/games/" + gameId));
+    // 出目は本物の乱数のため、所持金は止まったマスで変わりうる。以降は「変わらないこと」を確かめる
+    int moneyAfterTab1 = gameRepository.findById(gameId).orElseThrow().players().get(0).money();
 
     // タブ2から古い version=0・別 requestId で送信 -> 409 を維持して最新盤面(version=1)とエラーを表示
     MvcResult staleConflict = mockMvc.perform(post("/games/" + gameId + "/turns")
@@ -876,7 +880,7 @@ class TurnServiceTest {
     GameState afterStale = gameRepository.findById(gameId).orElseThrow();
     assertEquals(2, afterStale.month());
     assertEquals(1L, afterStale.version());
-    assertEquals(30000, afterStale.players().get(0).money());
+    assertEquals(moneyAfterTab1, afterStale.players().get(0).money());
 
     // 再描画された最新フォームの requestId / version=1 でそのまま操作を続行できる
     String conflictHtml = staleConflict.getResponse().getContentAsString();
