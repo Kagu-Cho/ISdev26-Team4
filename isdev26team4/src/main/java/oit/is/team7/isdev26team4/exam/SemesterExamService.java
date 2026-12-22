@@ -20,8 +20,11 @@ public class SemesterExamService {
   // 確率はパーセントの整数で持ち、最後に100で割る（3 × 0.10 が 0.30000000000000004 になる誤差を避ける）
   public static final int PAST_EXAM_PERCENT_PER_CONNECTION = 10;
   public static final int MAX_PAST_EXAM_PERCENT = 100;
-  public static final int BASE_PASS_PERCENT = 50;
+  // 合格率 = 40% + 学力 × 0.5%（過去問ありは+20ポイント）。上限95%
+  public static final int BASE_PASS_PERCENT = 40;
+  public static final double PASS_PERCENT_PER_ACADEMIC = 0.5;
   public static final int PAST_EXAM_BONUS_PERCENT = 20;
+  public static final int MAX_PASS_PERCENT = 95;
 
   /** 科目ごとの判定結果。courseNumber は1〜8。 */
   public record CourseResult(int courseNumber, boolean pastExamObtained, boolean passed) {
@@ -58,10 +61,19 @@ public class SemesterExamService {
     return Math.min(MAX_PAST_EXAM_PERCENT, capped * PAST_EXAM_PERCENT_PER_CONNECTION) / 100.0;
   }
 
-  /** 基礎合格率50%。過去問を入手した科目は+20ポイントで70%。学力には依存しない。 */
-  public double passRate(boolean pastExamObtained) {
-    int percent = pastExamObtained ? BASE_PASS_PERCENT + PAST_EXAM_BONUS_PERCENT : BASE_PASS_PERCENT;
-    return percent / 100.0;
+  /**
+   * 合格率 = 40% + 学力 × 0.5%。過去問を入手した科目は+20ポイント。上限は95%。
+   * 例: 学力100・過去問なしで90%、学力0で40%、学力100・過去問ありで95%（上限）。
+   */
+  public double passRate(int academic, boolean pastExamObtained) {
+    if (academic < 0 || academic > 100) {
+      throw new IllegalArgumentException("学力は0〜100です");
+    }
+    double percent = BASE_PASS_PERCENT + academic * PASS_PERCENT_PER_ACADEMIC;
+    if (pastExamObtained) {
+      percent += PAST_EXAM_BONUS_PERCENT;
+    }
+    return Math.min(percent, MAX_PASS_PERCENT) / 100.0;
   }
 
   /**
@@ -69,11 +81,13 @@ public class SemesterExamService {
    * 乱数は先に8科目分の過去問判定、次に8科目分の合否判定の順で1回ずつ使う。
    * 乱数が確率未満なら成功とする。
    */
-  public SemesterResult settle(int connections, int currentCredits) {
+  public SemesterResult settle(int connections, int academic, int currentCredits) {
     if (currentCredits < 0) {
       throw new IllegalArgumentException("単位は0以上です");
     }
     double examRate = pastExamRate(connections);
+    // 学力の範囲チェックを乱数を使う前に済ませる
+    passRate(academic, false);
 
     boolean[] pastExams = new boolean[COURSES_PER_SEMESTER];
     for (int i = 0; i < COURSES_PER_SEMESTER; i++) {
@@ -83,7 +97,7 @@ public class SemesterExamService {
     List<CourseResult> courses = new ArrayList<>();
     int earned = 0;
     for (int i = 0; i < COURSES_PER_SEMESTER; i++) {
-      boolean passed = random.nextDouble() < passRate(pastExams[i]);
+      boolean passed = random.nextDouble() < passRate(academic, pastExams[i]);
       if (passed) {
         earned += CREDITS_PER_COURSE;
       }
