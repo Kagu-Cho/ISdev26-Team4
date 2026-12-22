@@ -310,3 +310,11 @@ body {
 .type-event .square-name {
   color: #744210;
 }
+
+.type-happening {
+  background-color: #c6f6d5;
+  border-color: #2f855a;
+}
+.type-happening .square-name {
+  color: #22543d;
+}

@@ -69,14 +69,19 @@ public class SemesterExamService {
    * 例: 学力100・過去問なしで90%、学力0で40%、学力100・過去問ありで95%（上限）。
    */
   public double passRate(int academic, boolean pastExamObtained) {
+    return passRate(academic, pastExamObtained, 0);
+  }
+
+  /** bonusPercent はハプニングによる次の半期の補正（例: +10、-10）。結果は0〜95%に収める。 */
+  public double passRate(int academic, boolean pastExamObtained, int bonusPercent) {
     if (academic < 0 || academic > 100) {
       throw new IllegalArgumentException("学力は0〜100です");
     }
-    double percent = BASE_PASS_PERCENT + academic * PASS_PERCENT_PER_ACADEMIC;
+    double percent = BASE_PASS_PERCENT + academic * PASS_PERCENT_PER_ACADEMIC + bonusPercent;
     if (pastExamObtained) {
       percent += PAST_EXAM_BONUS_PERCENT;
     }
-    return Math.min(percent, MAX_PASS_PERCENT) / 100.0;
+    return Math.max(0, Math.min(percent, MAX_PASS_PERCENT)) / 100.0;
   }
 
   /**
@@ -90,6 +95,16 @@ public class SemesterExamService {
 
   /** 科目数を指定して判定する。集中講義を受けた場合は 8 + 集中講義の科目数（最大10）。 */
   public SemesterResult settle(int connections, int academic, int currentCredits, int courseCount) {
+    return settle(connections, academic, currentCredits, courseCount, 0, 0, 0);
+  }
+
+  /**
+   * ハプニングによる次の半期の補正も反映して判定する（Issue #64）。
+   * passRateBonus: 合格率の補正（ポイント）。guaranteedPastExams: 先頭から何科目を過去問ありにするか。
+   * dropCourses: 合格した科目のうち、後ろから何科目を不合格にするか（落単）。
+   */
+  public SemesterResult settle(int connections, int academic, int currentCredits, int courseCount,
+      int passRateBonus, int guaranteedPastExams, int dropCourses) {
     if (currentCredits < 0) {
       throw new IllegalArgumentException("単位は0以上です");
     }
@@ -102,17 +117,29 @@ public class SemesterExamService {
 
     boolean[] pastExams = new boolean[courseCount];
     for (int i = 0; i < courseCount; i++) {
-      pastExams[i] = random.nextDouble() < examRate;
+      pastExams[i] = random.nextDouble() < examRate || i < guaranteedPastExams;
+    }
+
+    boolean[] passed = new boolean[courseCount];
+    for (int i = 0; i < courseCount; i++) {
+      passed[i] = random.nextDouble() < passRate(academic, pastExams[i], passRateBonus);
+    }
+    // 落単: 合格した科目を後ろから dropCourses 科目だけ不合格にする
+    int toDrop = dropCourses;
+    for (int i = courseCount - 1; i >= 0 && toDrop > 0; i--) {
+      if (passed[i]) {
+        passed[i] = false;
+        toDrop--;
+      }
     }
 
     List<CourseResult> courses = new ArrayList<>();
     int earned = 0;
     for (int i = 0; i < courseCount; i++) {
-      boolean passed = random.nextDouble() < passRate(academic, pastExams[i]);
-      if (passed) {
+      if (passed[i]) {
         earned += CREDITS_PER_COURSE;
       }
-      courses.add(new CourseResult(i + 1, pastExams[i], passed));
+      courses.add(new CourseResult(i + 1, pastExams[i], passed[i]));
     }
     return new SemesterResult(courses, earned, currentCredits + earned);
   }

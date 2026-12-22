@@ -38,7 +38,7 @@ public class MovementService {
    * GOAL は新たに GOAL マスへ到着したとき（movedFrom != movedTo）のみ返す。
    */
   public enum LandingEventType {
-    NONE, EVENT, GOAL
+    NONE, EVENT, GOAL, HAPPENING
   }
 
   /**
@@ -288,6 +288,10 @@ public class MovementService {
     // 留年中は周回専用のため交流イベントを発生させず、通常在籍中のみ共通マスの種別で判定する
     if (enrollment != EnrollmentStatus.REMEDIAL && destinationSquare.isEvent()) {
       return LandingEventType.EVENT;
+    }
+    // ハプニングマスは留年中（周回区間の95・98）も出来事が起きる
+    if (destinationSquare.isHappening()) {
+      return LandingEventType.HAPPENING;
     }
     return LandingEventType.NONE;
   }

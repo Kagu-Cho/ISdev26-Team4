@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS game_player (
     last_assessment_month INT NOT NULL CHECK (last_assessment_month >= 0),
     -- 次の半期判定で受ける集中講義の科目数（人間が半期判定月の手番で選ぶ。判定後に0へ戻す）
     intensive_courses INT NOT NULL DEFAULT 0 CHECK (intensive_courses BETWEEN 0 AND 2),
+    -- ハプニングによる「次の半期」だけの補正（合格率のポイント、過去問ありの科目数、合格科目の減少）。判定後に0へ戻す
+    next_pass_rate_bonus INT NOT NULL DEFAULT 0,
+    next_past_exams INT NOT NULL DEFAULT 0 CHECK (next_past_exams >= 0),
+    next_drop_courses INT NOT NULL DEFAULT 0 CHECK (next_drop_courses >= 0),
     PRIMARY KEY (game_id, participant_id),
     FOREIGN KEY (game_id) REFERENCES game (game_id) ON DELETE CASCADE
 );

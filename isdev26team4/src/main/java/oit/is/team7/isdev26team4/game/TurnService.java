@@ -30,6 +30,8 @@ import oit.is.team7.isdev26team4.game.MovementService.GameTurnState;
 import oit.is.team7.isdev26team4.game.MovementService.LandingEventType;
 import oit.is.team7.isdev26team4.game.MovementService.MoveOutcome;
 import oit.is.team7.isdev26team4.game.MovementService.PlayerMoveState;
+import oit.is.team7.isdev26team4.event.HappeningService;
+import oit.is.team7.isdev26team4.event.HappeningService.Happening;
 import oit.is.team7.isdev26team4.exam.SemesterExamService;
 import oit.is.team7.isdev26team4.exam.SemesterExamService.CourseResult;
 import oit.is.team7.isdev26team4.exam.SemesterExamService.SemesterResult;
@@ -74,7 +76,8 @@ public class TurnService {
       int creditsAfter,
       int academicAfter,
       int connectionsAfter,
-      int moneyAfter) {
+      int moneyAfter,
+      String happeningMessage) {
   }
 
   /** 人間手番＋後続CPU手番の一連の処理結果。 */
@@ -327,6 +330,24 @@ public class TurnService {
       }
     }
 
+    // 4. ハプニングマス: 出来事を1枚引いて反映する（学力は0〜100、所持金は0円未満にしない）
+    int academicAfterEvent = actionResult.status().academic();
+    int moneyAfterEvent = actionResult.status().money();
+    int nextPassRateBonus = actor.nextPassRateBonus();
+    int nextPastExams = actor.nextPastExams();
+    int nextDropCourses = actor.nextDropCourses();
+    String happeningMessage = null;
+    if (moveOutcome.landingEventType() == LandingEventType.HAPPENING) {
+      Happening happening = HappeningService.draw(random);
+      academicAfterEvent = Math.max(0, Math.min(100, academicAfterEvent + happening.academic()));
+      moneyAfterEvent = Math.max(0, moneyAfterEvent + happening.money());
+      connectionsAfterEvent += happening.connections();
+      nextPassRateBonus += happening.passRateBonus();
+      nextPastExams += happening.pastExams();
+      nextDropCourses += happening.dropCourses();
+      happeningMessage = happening.name() + "（" + happening.effect() + "）";
+    }
+
     PlayerState updatedActor = new PlayerState(
         actor.participantId(),
         actor.playerNumber(),
@@ -334,9 +355,9 @@ public class TurnService {
         actor.displayName(),
         moveOutcome.movedTo(),
         actor.credits(),
-        actionResult.status().academic(),
+        academicAfterEvent,
         connectionsAfterEvent,
-        actionResult.status().money(),
+        moneyAfterEvent,
         actor.cpu(),
         actionResult.status().circleMember(),
         actor.enrollmentStatus(),
@@ -346,7 +367,10 @@ public class TurnService {
         actor.graduationRank(),
         actor.worst(),
         actor.lastAssessmentMonth(),
-        savedIntensiveCourses);
+        savedIntensiveCourses,
+        nextPassRateBonus,
+        nextPastExams,
+        nextDropCourses);
 
     List<PlayerState> updatedPlayers = replacePlayer(state.players(), updatedActor);
     TurnStepSummary stepSummary = new TurnStepSummary(
@@ -363,7 +387,8 @@ public class TurnService {
         updatedActor.credits(),
         updatedActor.academic(),
         updatedActor.connections(),
-        updatedActor.money());
+        updatedActor.money(),
+        happeningMessage);
 
     if (!moveOutcome.roundCompleted()) {
       GameState next = new GameState(
@@ -451,7 +476,8 @@ public class TurnService {
       int extraCourses = Math.min(requested, player.money() / SemesterExamService.INTENSIVE_COURSE_FEE);
       moneyAfterFee.put(participantId, player.money() - extraCourses * SemesterExamService.INTENSIVE_COURSE_FEE);
       SemesterResult result = semesterExamService.settle(player.connections(), player.academic(),
-          player.credits(), SemesterExamService.COURSES_PER_SEMESTER + extraCourses);
+          player.credits(), SemesterExamService.COURSES_PER_SEMESTER + extraCourses,
+          player.nextPassRateBonus(), player.nextPastExams(), player.nextDropCourses());
       for (CourseResult course : result.courses()) {
         AssessmentResult assessmentResult = course.passed() ? AssessmentResult.PASSED : AssessmentResult.REMEDIAL;
         int earnedCredits = course.passed() ? SemesterExamService.CREDITS_PER_COURSE : 0;
@@ -521,7 +547,7 @@ public class TurnService {
           afterGrad.graduationRank(),
           player.worst(),
           month,
-          0));
+          0, 0, 0, 0));
     }
 
     return new SemesterOutcome(List.copyOf(updatedPlayers), List.copyOf(records));
@@ -555,7 +581,11 @@ public class TurnService {
           player.firstGoalMonth(),
           player.graduationRank(),
           player.worst(),
-          player.lastAssessmentMonth()));
+          player.lastAssessmentMonth(),
+          player.intensiveCourses(),
+          player.nextPassRateBonus(),
+          player.nextPastExams(),
+          player.nextDropCourses()));
     }
     return List.copyOf(result);
   }
@@ -584,7 +614,11 @@ public class TurnService {
             player.firstGoalMonth(),
             0,
             true,
-            player.lastAssessmentMonth()));
+            player.lastAssessmentMonth(),
+            player.intensiveCourses(),
+            player.nextPassRateBonus(),
+            player.nextPastExams(),
+            player.nextDropCourses()));
       }
     }
     return List.copyOf(updated);
@@ -678,6 +712,8 @@ public class TurnService {
       sb.append(step.exchangeSucceeded() ? "[交流成功+1]" : "[交流失敗]");
     } else if (step.landingEventType() == LandingEventType.GOAL) {
       sb.append("[ゴール到達!]");
+    } else if (step.happeningMessage() != null) {
+      sb.append("[ハプニング: ").append(step.happeningMessage()).append("]");
     }
     return sb.toString();
   }
