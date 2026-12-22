@@ -29,6 +29,7 @@ import oit.is.team7.isdev26team4.game.GameRepository.GameState;
 import oit.is.team7.isdev26team4.game.GameRepository.PlayerState;
 import oit.is.team7.isdev26team4.game.MovementService.GameStatus;
 import oit.is.team7.isdev26team4.game.TurnService.TurnExecutionResult;
+import oit.is.team7.isdev26team4.result.GraduationService;
 import oit.is.team7.isdev26team4.result.GraduationService.EnrollmentStatus;
 
 @Controller
@@ -38,6 +39,20 @@ public class BoardController {
   private static final int MIN_PLAYER_ID = 1;
   private static final int MAX_PLAYER_ID = 4;
   private static final List<String> PLAYER_COLORS = List.of("#e53e3e", "#3182ce", "#38a169", "#d69e2e");
+
+  /** マスの判子に出す1文字（見た目だけ）。ここにない種類は判子を出さない。 */
+  private static final Map<String, String> STAMP_BY_TYPE = Map.of(
+      BoardSquare.TYPE_START, "入",
+      BoardSquare.TYPE_GOAL, "判",
+      BoardSquare.TYPE_EXAM, "試",
+      BoardSquare.TYPE_EVENT, "祭",
+      BoardSquare.TYPE_STUDY, "講",
+      BoardSquare.TYPE_CLUB, "部",
+      BoardSquare.TYPE_WORK, "働",
+      "HAPPENING", "！");
+
+  /** 中央の飾りなどを画面に置くための表示用データ。linkPath は飾りへつなぐ道（SVG の path、なければ空文字）。 */
+  public record LandmarkView(BoardLayout.Landmark landmark, String linkPath) {}
 
   public record Player(int id, String name, int currentSquareId, String color, boolean isTurn) {}
 
@@ -114,8 +129,7 @@ public class BoardController {
 
     Player currentTurn = players.get(activeTurn - 1);
 
-    model.addAttribute("squares", squares);
-    model.addAttribute("trackPoints", buildTrackPoints(squares));
+    addBoardAttributes(model, squares, activeTurn, currentTurn.currentSquareId());
     model.addAttribute("players", players);
     model.addAttribute("currentTurnPlayer", currentTurn);
     model.addAttribute("isGameMode", false);
@@ -249,8 +263,7 @@ public class BoardController {
         ? summarizeAssessments(gameRepository.findAssessmentResults(gameId, latestAssessmentMonth), state.players())
         : List.of();
 
-    model.addAttribute("squares", squares);
-    model.addAttribute("trackPoints", buildTrackPoints(squares));
+    addBoardAttributes(model, squares, viewer.playerNumber(), clamp(viewer.squareId(), MIN_SQUARE_ID, maxSquareId));
     model.addAttribute("players", players);
     model.addAttribute("currentTurnPlayer", currentTurnPlayer);
     model.addAttribute("isGameMode", true);
@@ -326,6 +339,103 @@ public class BoardController {
           player.playerNumber(), player.displayName(), passedCount, earnedCredits));
     }
     return List.copyOf(summaries);
+  }
+
+  /**
+   * 盤面の描画に使う値をまとめて Model に入れる（Issue #67）。
+   * viewerPlayerNumber は、カメラが最初に中心にする駒（試合では閲覧者、プレビューでは手番の駒）。
+   * viewerSquareId は、その駒がいるマス（右の「いまいる場所」に表示する）。
+   */
+  private void addBoardAttributes(Model model, List<BoardSquare> squares, int viewerPlayerNumber, int viewerSquareId) {
+    BoardLayout layout = boardSquareRepository.getLayout();
+    Map<Integer, BoardSquare> byId = new HashMap<>();
+    for (BoardSquare square : squares) {
+      byId.put(square.id(), square);
+    }
+
+    List<LandmarkView> landmarks = new ArrayList<>();
+    for (BoardLayout.Landmark landmark : layout.landmarks()) {
+      BoardSquare from = byId.get(landmark.linkFrom());
+      landmarks.add(new LandmarkView(landmark, from == null ? "" : buildLinkPath(from, landmark)));
+    }
+
+    // 留年者が周回するマス（91〜最後のマス）は輪として閉じた道を描く
+    List<BoardSquare> loop = squares.stream()
+        .filter(s -> s.id() >= MovementService.REMEDIAL_LOOP_START)
+        .toList();
+
+    model.addAttribute("squares", squares);
+    model.addAttribute("trackPoints", buildTrackPoints(squares));
+    boolean hasLoop = loop.size() >= 3;
+    // 輪がある盤面では、本線は輪の入口（91）までにして、輪と二重に描かない
+    List<BoardSquare> mainLine = hasLoop
+        ? squares.stream().filter(s -> s.id() <= MovementService.REMEDIAL_LOOP_START).toList()
+        : squares;
+    model.addAttribute("trackPath", buildSmoothPath(mainLine, false));
+    model.addAttribute("loopPath", hasLoop ? buildSmoothPath(loop, true) : "");
+    model.addAttribute("boardWidth", layout.width());
+    model.addAttribute("boardHeight", layout.height());
+    model.addAttribute("areas", layout.areas());
+    model.addAttribute("landmarks", landmarks);
+    model.addAttribute("stampByType", STAMP_BY_TYPE);
+    model.addAttribute("viewerPlayerNumber", viewerPlayerNumber);
+    model.addAttribute("viewerSquare", byId.get(viewerSquareId));
+    model.addAttribute("viewerAreaName", layout.areas().stream()
+        .filter(a -> a.from() <= viewerSquareId && viewerSquareId <= a.to())
+        .map(BoardLayout.Area::name)
+        .findFirst()
+        .orElse(""));
+    model.addAttribute("requiredCredits", GraduationService.REQUIRED_CREDITS);
+  }
+
+  /**
+   * マスの中心を通るなめらかな道を SVG の path で返す（Catmull-Rom 曲線を3次ベジェに直したもの）。
+   * closed が true なら、最後のマスから最初のマスへ戻って閉じる。
+   */
+  static String buildSmoothPath(List<BoardSquare> squares, boolean closed) {
+    int n = squares.size();
+    if (n == 0) {
+      return "";
+    }
+    StringBuilder d = new StringBuilder("M").append(squares.get(0).x()).append(',').append(squares.get(0).y());
+    int segments = closed ? n : n - 1;
+    for (int i = 0; i < segments; i++) {
+      BoardSquare p0 = pointAt(squares, i - 1, closed);
+      BoardSquare p1 = pointAt(squares, i, closed);
+      BoardSquare p2 = pointAt(squares, i + 1, closed);
+      BoardSquare p3 = pointAt(squares, i + 2, closed);
+      long c1x = Math.round(p1.x() + (p2.x() - p0.x()) / 6.0);
+      long c1y = Math.round(p1.y() + (p2.y() - p0.y()) / 6.0);
+      long c2x = Math.round(p2.x() - (p3.x() - p1.x()) / 6.0);
+      long c2y = Math.round(p2.y() - (p3.y() - p1.y()) / 6.0);
+      d.append(" C").append(c1x).append(',').append(c1y)
+          .append(' ').append(c2x).append(',').append(c2y)
+          .append(' ').append(p2.x()).append(',').append(p2.y());
+    }
+    return d.toString();
+  }
+
+  /** 曲線の計算で使う前後のマス。開いた道の端では端のマスをくり返す。 */
+  private static BoardSquare pointAt(List<BoardSquare> squares, int index, boolean closed) {
+    int n = squares.size();
+    if (closed) {
+      return squares.get(Math.floorMod(index, n));
+    }
+    return squares.get(Math.max(0, Math.min(n - 1, index)));
+  }
+
+  /** マスから飾りの縁まで、少し曲がった道を引く。 */
+  private static String buildLinkPath(BoardSquare from, BoardLayout.Landmark landmark) {
+    double dx = landmark.x() - from.x();
+    double dy = landmark.y() - from.y();
+    double tx = dx == 0 ? Double.MAX_VALUE : (landmark.width() / 2.0) / Math.abs(dx);
+    double ty = dy == 0 ? Double.MAX_VALUE : (landmark.height() / 2.0) / Math.abs(dy);
+    double t = Math.min(1.0, Math.min(tx, ty));
+    long ex = Math.round(landmark.x() - dx * t);
+    long ey = Math.round(landmark.y() - dy * t);
+    long qx = Math.round((from.x() + ex) / 2.0 + dy * .15);
+    long qy = Math.round((from.y() + ey) / 2.0 - dx * .15);
+    return "M" + from.x() + "," + from.y() + " Q" + qx + "," + qy + " " + ex + "," + ey;
   }
 
   private static String buildTrackPoints(List<BoardSquare> squares) {

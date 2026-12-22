@@ -1,312 +1,303 @@
+/*
+ * 盤面画面（game.html）のスタイル（Issue #67）。
+ * - ページはスクロールしない。盤面は .board-view の中で拡大・移動して表示する（static/js/board-view.js）。
+ * - 文字は Potta One、数字は Darumadrop One、どちらにも字がなければ Kaisei Decol。
+ *   12px 以下の文字は読みやすさを優先して Kaisei Decol の太字にする。
+ * - 目が疲れないよう、細かい縞模様・白黒の点線・彩度の高い色の交互の並び・止まらない動きは使わない。
+ */
+:root {
+  --f-display: "Potta One", "Kaisei Decol", serif;
+  --f-body: "Potta One", "Kaisei Decol", serif;
+  --f-num: "Darumadrop One", "Kaisei Decol", serif;
+  --f-small: "Kaisei Decol", serif;
+  --felt: #1e3a31;
+  --paper: #f4ecd8;
+  --paper-2: #e8dcbd;
+  --ink: #2a2420;
+  --ink-soft: #5b5047;
+  --shu: #c8432b;
+  --gold: #c99a2e;
+  --c1: #d2452b;
+  --c2: #2f6db5;
+  --c3: #3a8f5b;
+  --c4: #d9a21b;
+  --y1: #7fb3d5;
+  --y2: #8cc79a;
+  --y3: #e3b65c;
+  --y4: #d98a8a;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
 body {
-  margin: 0;
-  padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  background-color: #edf2f7;
-  color: #2d3748;
-}
-
-.game-header {
-  background-color: #2b6cb0;
-  color: white;
-  padding: 16px 24px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
-}
-
-.game-header h1 {
-  margin: 0;
-  font-size: 22px;
-}
-
-.turn-banner {
-  background-color: #ebf8ff;
-  color: #2b6cb0;
-  padding: 8px 16px;
-  border-radius: 6px;
-  font-weight: bold;
-}
-
-.turn-player-name {
-  color: #c53030;
-  font-size: 18px;
-}
-
-.game-container {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding: 20px;
-  max-width: 1280px;
-  margin: 0 auto;
-}
-
-.players-panel {
-  background-color: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 14px 18px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
-.players-panel h2 {
-  margin-top: 0;
-  margin-bottom: 10px;
-  font-size: 16px;
-  color: #4a5568;
-}
-
-.player-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.player-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 6px;
-  background-color: #f7fafc;
-  border: 2px solid #e2e8f0;
-}
-
-.player-list li.active-player {
-  border-color: #e53e3e;
-  background-color: #fff5f5;
-  font-weight: bold;
-}
-
-.player-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  color: white;
-  font-size: 11px;
-  font-weight: bold;
-}
-
-.player-turn-tag {
-  color: #e53e3e;
-  font-size: 11px;
-}
-
-.board-panel {
-  background-color: white;
-  border: 1px solid #cbd5e0;
-  border-radius: 10px;
-  padding: 16px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-  overflow-x: auto;
-}
-
-.board-panel-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 2px solid #edf2f7;
-}
-
-.board-panel-header h2 {
-  margin: 0;
-  font-size: 18px;
-}
-
-/* ========================================================
-   人生ゲーム風 盤面ステージ
-   背景画像（background-image）を設定可能なキャンバス
-   ======================================================== */
-.board-stage {
-  position: relative;
-  width: 1200px;
-  height: 850px;
-  margin: 0 auto;
-  border-radius: 12px;
-  box-sizing: border-box;
-
-  /* 人生ゲーム・マップ調の背景（画像URLを指定する場合は background-image を設定） */
-  background:
-    radial-gradient(circle at 20% 30%, rgba(254, 235, 200, 0.5) 0%, transparent 40%),
-    radial-gradient(circle at 80% 70%, rgba(198, 246, 213, 0.5) 0%, transparent 40%),
-    linear-gradient(135deg, #fefcbf 0%, #ebf8ff 50%, #edf2f7 100%);
-  background-size: cover;
-  background-position: center;
-
-  border: 4px solid #b7791f;
-  box-shadow: inset 0 0 20px rgba(183, 121, 31, 0.15), 0 4px 10px rgba(0, 0, 0, 0.15);
-}
-
-/* TODO: 背景画像を導入する場合は .board-stage に background-image を設定する */
-
-/* ========================================================
-   マスとマスをつなぐ線（SVGルート）
-   ======================================================== */
-.board-track-svg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1200px;
-  height: 850px;
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* 道路の外枠（縁取り） */
-.track-line-outer {
-  fill: none;
-  stroke: #744210;
-  stroke-width: 14;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.75;
-}
-
-/* 道路の内側（路面） */
-.track-line-inner {
-  fill: none;
-  stroke: #ecc94b;
-  stroke-width: 8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* ========================================================
-   各マス（Square Node）
-   ※ hover時の拡大効果は無効化し、位置は固定
-   ======================================================== */
-.square-node {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  width: 80px;
-  height: 56px;
-  border-radius: 8px;
-  border: 2px solid #718096;
-  background-color: white;
-  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.2);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: center;
-  padding: 3px 5px;
-  box-sizing: border-box;
-  z-index: 2;
-  transition: box-shadow 0.15s ease;
-}
-
-.square-node:hover {
-  /* 拡大(scale)は行わず、影の強調のみ */
-  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.3);
-  z-index: 10;
-}
-
-.square-id {
-  font-size: 10px;
-  font-weight: 800;
-  color: #4a5568;
-  line-height: 1;
-  align-self: flex-start;
-}
-
-.square-name {
-  font-size: 10px;
-  font-weight: bold;
-  text-align: center;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-  width: 100%;
+  display: grid;
+  grid-template-rows: 56px minmax(0, 1fr);
+  color: var(--ink);
+  font-family: var(--f-body);
+  background: radial-gradient(ellipse at 50% 30%, #24463b, #1b342c 70%);
+}
+b, .num { font-family: var(--f-num); font-weight: 400; }
+a { color: inherit; }
+
+/* ---------- 上部の帯 ---------- */
+.game-header {
+  display: flex; align-items: center; gap: 18px; padding: 0 20px;
+  color: var(--paper); background: #142821; border-bottom: 3px solid #0d1b16;
+}
+.game-header h1 { margin: 0; font: 400 24px/1 var(--f-display); letter-spacing: .06em; white-space: nowrap; }
+.header-meta { display: flex; align-items: center; gap: 10px; margin-left: auto; white-space: nowrap; }
+.cal-chip {
+  display: flex; align-items: baseline; gap: 4px; padding: 3px 12px; border-radius: 8px;
+  color: var(--ink); background: var(--paper); box-shadow: 0 3px 0 #08120f;
+}
+.cal-chip small { font-size: 11px; color: var(--ink-soft); }
+.cal-chip b { font-size: 20px; }
+.turn-banner { font-size: 14px; }
+.turn-player-name { color: var(--gold); }
+
+/* ---------- 全体の配置 ---------- */
+.game-container {
+  display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px;
+  min-height: 0; padding: 14px;
 }
 
-.pieces-spot {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 2px;
-  min-height: 16px;
+/* ---------- 盤面（カメラで一部を拡大表示） ---------- */
+.board-view {
+  position: relative; overflow: hidden; border-radius: 14px;
+  background: var(--paper); box-shadow: 0 6px 0 #0d1b16;
+  cursor: grab; touch-action: none;
+}
+.board-view.is-panning { cursor: grabbing; }
+.board-view.is-panning * { user-select: none; }
+.board-view.is-overview { cursor: default; }
+.board-stage {
+  position: absolute; left: 0; top: 0; transform-origin: 0 0;
+  transition: transform .6s cubic-bezier(.3, .7, .2, 1);
+}
+.board-view.is-panning .board-stage, .board-view.no-anim .board-stage { transition: none; }
+.board-track-svg { position: absolute; inset: 0; pointer-events: none; }
+.track-line-outer { fill: none; stroke: #d9cba8; stroke-width: 12; stroke-linejoin: round; stroke-linecap: round; }
+.track-ring { fill: none; stroke: #e6cf8f; stroke-width: 12; }
+.track-link { fill: none; stroke: var(--gold); stroke-width: 16; stroke-linecap: round; }
+.track-link-inner { fill: none; stroke: #fff1c2; stroke-width: 5; stroke-dasharray: 2 12; stroke-linecap: round; }
+
+/* 学年の区画 */
+.area { position: absolute; border-radius: 28px; }
+.area-1 { background: rgba(127, 179, 213, .13); }
+.area-2 { background: rgba(140, 199, 154, .13); }
+.area-3 { background: rgba(227, 182, 92, .13); }
+.area-4 { background: rgba(217, 138, 138, .13); }
+.area-label { position: absolute; font: 400 30px var(--f-display); color: rgba(42, 36, 32, .3); white-space: nowrap; }
+
+/* 中央の「卒業」の飾り（マスではない） */
+.landmark-node {
+  position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center;
+  border-radius: 28px; border: 3px solid #4a4038; box-shadow: 3px 5px 0 rgba(42, 36, 32, .3);
+  background: linear-gradient(160deg, #d8ad45, #b8862a);
+}
+.landmark-label { font: 400 60px/1 var(--f-display); color: var(--ink); }
+
+/* ---------- マス ---------- */
+.square-node {
+  position: absolute; transform: translate(-50%, -50%);
+  width: 104px; height: 78px; border-radius: 12px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: #fffaf0; border: 2px solid #4a4038; box-shadow: 2px 3px 0 rgba(42, 36, 32, .22);
+}
+.square-node::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 4px; height: 4px; border-radius: 2px; }
+.year-1::after { background: var(--y1); }
+.year-2::after { background: var(--y2); }
+.year-3::after { background: var(--y3); }
+.year-4::after { background: var(--y4); }
+.square-id { position: absolute; top: 4px; left: 7px; font: 400 14px/1 var(--f-num); color: var(--ink-soft); }
+.stamp {
+  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+  font: 400 21px/1 var(--f-display); color: #fff; background: var(--ink-soft);
+}
+.square-name { font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
+
+.type-start, .type-goal { width: 116px; }
+.type-start .stamp { background: var(--ink); }
+.type-goal { background: #fff1c2; }
+.type-goal .stamp { background: var(--gold); }
+.type-study .stamp { background: #5f80a3; }
+.type-club .stamp { background: #86729f; }
+.type-work .stamp { background: #a88a55; }
+.type-event { background: #fff1c2; }
+.type-event .stamp { background: #b9944a; }
+.type-exam { width: 112px; background: #fde0d8; border-color: var(--shu); box-shadow: 2px 3px 0 rgba(200, 67, 43, .3); }
+.type-exam .stamp { background: var(--shu); }
+.gate-tag {
+  position: absolute; top: -13px; padding: 1px 9px; border-radius: 99px;
+  font-size: 12px; color: #fff; background: var(--shu); white-space: nowrap;
 }
 
+/*
+ * #64・#65 で追加される種類の見た目（このIssueでは見た目だけを用意する）。
+ * - ハプニング: type-happening
+ * - ブランク: type-blank（判子と名前を出さない）
+ * - 良いマス・悪いマス: マスに data-mood="good" / "bad" を付け、中に .mood-badge（吉／凶）を置く
+ */
+.type-happening { background: #e3f2f0; border-color: #3d8a85; box-shadow: 2px 3px 0 rgba(47, 140, 135, .3); }
+.type-happening .stamp { background: #2f8c87; font-size: 18px; }
+.type-blank { background: #fbf6ea; border-color: #c9bb98; box-shadow: 1px 2px 0 rgba(42, 36, 32, .12); }
+.type-blank::after { display: none; }
+.mood-badge {
+  position: absolute; top: -10px; right: -10px; z-index: 2; width: 30px; height: 30px;
+  display: grid; place-items: center; font: 400 15px/1 var(--f-display); color: #fff;
+}
+[data-mood="good"] { background: #fff7d6; border-color: #b8862a; }
+[data-mood="good"] .mood-badge { border-radius: 50%; background: #d9a521; box-shadow: 0 0 0 3px #fff7d6, 0 0 0 5px #e9c76a; }
+[data-mood="bad"] { background: #ebe6ef; border-color: #5d4f72; }
+[data-mood="bad"] .mood-badge { border-radius: 7px; background: #5d4f72; transform: rotate(-8deg); box-shadow: 0 0 0 3px #ebe6ef; }
+[data-mood="bad"] .square-name { color: #4a3f5c; }
+
+/* ---------- 駒 ---------- */
+/* 駒は少しずつ重ねて並べ、4人が同じマスにいてもマスの幅に収める */
+.pieces-spot { position: absolute; bottom: -15px; display: flex; }
+.pieces-spot .piece + .piece { margin-left: -7px; }
+.pieces-spot .is-turn { position: relative; z-index: 1; }
 .piece {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  color: white;
-  font-size: 9px;
-  font-weight: bold;
-  border: 1px solid white;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.4);
+  width: 26px; height: 26px; flex: none; border-radius: 50%; display: inline-grid; place-items: center;
+  font: 400 12px var(--f-num); color: #fff; border: 2px solid #fff;
+  box-shadow: 0 0 0 2px var(--ink), 2px 3px 0 2px rgba(42, 36, 32, .55);
+}
+.c1 { background: var(--c1); }
+.c2 { background: var(--c2); }
+.c3 { background: var(--c3); }
+.c4 { background: var(--c4); }
+.pieces-spot .is-turn { width: 32px; height: 32px; font-size: 15px; animation: hop 1.1s ease-in-out 3; }
+@keyframes hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-10px); } }
+
+/* ---------- 全体マップ ---------- */
+.minimap {
+  position: absolute; top: 12px; right: 12px; z-index: 5; width: 230px; padding: 6px;
+  border-radius: 10px; border: 2px solid var(--ink); box-shadow: 3px 3px 0 var(--ink);
+  background: rgba(244, 236, 216, .92); cursor: zoom-in;
+}
+.minimap:hover, .minimap:focus-visible { outline: 3px solid var(--gold); }
+.is-overview .minimap { cursor: zoom-out; }
+.minimap-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; font-size: 11px; }
+.mm-count { font-size: 10px; color: var(--ink-soft); }
+.mm-hint { margin-top: 2px; text-align: center; font-size: 10px; color: var(--ink-soft); }
+.minimap svg { display: block; width: 100%; height: auto; }
+.mm-track { fill: none; stroke: var(--ink); stroke-width: 12; }
+.mm-link { fill: none; stroke: var(--gold); stroke-width: 20; }
+.mm-landmark { fill: var(--gold); }
+.mm-dot { fill: #8a7e6b; }
+.mm-dot.mm-exam { fill: var(--shu); }
+.mm-dot.mm-event, .mm-dot.mm-goal { fill: var(--gold); }
+.mm-dot.mm-start { fill: var(--ink); }
+.mm-piece { stroke: #fff; stroke-width: 22; }
+.mm-piece.c1 { fill: var(--c1); }
+.mm-piece.c2 { fill: var(--c2); }
+.mm-piece.c3 { fill: var(--c3); }
+.mm-piece.c4 { fill: var(--c4); }
+.mm-viewer .mm-piece { stroke: #ffe28a; stroke-width: 34; }
+.mm-piece-n { font: 400 140px/1 var(--f-num); fill: #fff; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.mm-view { fill: rgba(200, 67, 43, .12); stroke: var(--shu); stroke-width: 10; transition: all .6s; }
+.is-panning .mm-view, .no-anim .mm-view { transition: none; }
+
+/* 自分の駒から離れたときの「自分の位置に戻る」ボタン */
+.me-btn {
+  position: absolute; right: 12px; z-index: 6; display: flex; align-items: center; gap: 8px;
+  padding: 7px 14px 7px 8px; border-radius: 999px; border: 2px solid var(--ink);
+  font: 400 14px var(--f-body); color: var(--ink); background: #fffaf0;
+  box-shadow: 2px 3px 0 rgba(42, 36, 32, .35); cursor: pointer;
+}
+.me-btn:hover { background: #fff1c2; }
+.me-btn[hidden] { display: none; }
+.me-btn .piece { width: 24px; height: 24px; font-size: 12px; }
+
+/* ---------- 手番バー（盤面の下に重ねる） ---------- */
+.turn-bar {
+  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 5; cursor: default;
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border-radius: 14px; color: var(--paper); background: var(--ink); box-shadow: 0 5px 0 #000;
+}
+.turn-text { flex: 1 1 auto; min-width: 0; }
+.turn-text strong, .turn-text h2 { display: block; margin: 0; font: 400 22px/1.2 var(--f-display); }
+.turn-text p { margin: 3px 0 0; font-size: 12px; opacity: .9; }
+.turn-message-box, .turn-error-box { margin: 0 0 4px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-message-box { color: #fff1c2; }
+.turn-error-box { color: #ffb4a3; }
+.turn-controls { display: flex; flex: none; gap: 10px; margin: 0; }
+.turn-action-btn {
+  display: grid; grid-template-columns: 34px 1fr; gap: 8px; align-items: center; min-width: 150px;
+  padding: 7px 12px 7px 9px; border: 0; border-radius: 10px; text-align: left;
+  font: inherit; color: var(--ink); background: var(--paper);
+  box-shadow: 0 4px 0 #000; cursor: pointer; transition: transform .08s, box-shadow .08s;
+}
+.turn-action-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 0 #000; }
+.turn-action-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #000; }
+.turn-action-btn .stamp { width: 34px; height: 34px; font-size: 18px; }
+.turn-action-btn b { display: block; font: 400 15px var(--f-body); }
+.turn-action-btn small { font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
+.act-study .stamp { background: #5f80a3; }
+.act-club .stamp { background: #86729f; }
+.act-work .stamp { background: #a88a55; }
+.result-link-btn {
+  flex: none; padding: 10px 16px; border-radius: 10px; text-decoration: none;
+  color: var(--ink); background: var(--gold); box-shadow: 0 4px 0 #000;
+}
+.reload-link { flex: none; font-size: 12px; color: var(--paper); }
+
+/* ---------- 右の列 ---------- */
+.side { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+.panel { padding: 10px 12px; border-radius: 12px; background: var(--paper); box-shadow: 0 5px 0 #0d1b16; }
+.panel h2 { margin: 0 0 6px; font: 400 14px var(--f-display); letter-spacing: .08em; }
+
+.spot { padding: 0; overflow: hidden; flex: none; }
+.spot-photo { position: relative; aspect-ratio: 16 / 5; background: #ebe1c7; }
+.spot-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.spot-body { padding: 6px 12px 8px; }
+.spot-kicker { font-size: 11px; color: var(--shu); }
+.spot-title { margin: 1px 0 2px; font: 400 18px/1.3 var(--f-display); }
+
+.player-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.pcard {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center;
+  padding: 4px 8px; border-radius: 9px; line-height: 1.35;
+  background: #fffaf0; border: 2px solid var(--paper-2); cursor: pointer;
+}
+.pcard:hover, .pcard:focus-visible { border-color: var(--ink-soft); }
+.pcard.is-turn { border-color: var(--ink); box-shadow: 2px 3px 0 rgba(42, 36, 32, .3); }
+.pname { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 13px; }
+.tag { padding: 1px 5px; border-radius: 99px; font-size: 9px; color: var(--ink-soft); background: var(--paper-2); }
+.tag.you { color: #fff; background: var(--shu); }
+.credit-bar { position: relative; height: 13px; margin: 2px 0; overflow: hidden; border-radius: 99px; background: var(--paper-2); }
+.credit-bar i { position: absolute; inset: 0 auto 0 0; background: var(--gold); }
+.credit-bar span { position: relative; display: block; padding-left: 7px; font: 400 10px/13px var(--f-num); }
+.pstats { display: flex; flex-wrap: wrap; gap: 0 9px; font-size: 11px; color: var(--ink-soft); }
+.pstats b { font-size: 12px; color: var(--ink); }
+.pstats .circle { color: #7a54a8; }
+.psq { text-align: right; font: 400 20px/1 var(--f-num); }
+.psq small { display: block; font-size: 9px; color: var(--ink-soft); }
+
+.sem-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.sem-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto 40px; gap: 6px; align-items: center; }
+.sem-list b { text-align: right; color: var(--shu); }
+.pips { display: flex; gap: 2px; }
+.pips i { width: 8px; height: 8px; border-radius: 2px; background: var(--paper-2); }
+.pips i.on { background: var(--ink); }
+
+/* 12px 以下の文字は Kaisei Decol の太字 */
+.cal-chip small, .square-name, .gate-tag, .minimap-head, .mm-count, .mm-hint, .turn-text p, .turn-message-box, .turn-error-box,
+.turn-action-btn small, .reload-link, .spot-kicker, .tag, .pstats, .psq small, .sem-list, .credit-bar small {
+  font-family: var(--f-small);
+  font-weight: 700;
 }
 
-/* ========================================================
-   マス種別ごとの配色
-   ======================================================== */
-.type-start {
-  background-color: #feebc8;
-  border-color: #dd6b20;
-  border-width: 3px;
-}
-.type-start .square-name {
-  color: #c05621;
+/* 狭い画面では縦に並べ、ページのスクロールを許す */
+@media (max-width: 900px) {
+  body { overflow: auto; grid-template-rows: 56px auto; }
+  .game-container { grid-template-columns: 1fr; }
+  .board-view { height: 70vh; }
+  .turn-bar { flex-wrap: wrap; }
 }
 
-.type-goal {
-  background-color: #c6f6d5;
-  border-color: #2f855a;
-  border-width: 3px;
-}
-.type-goal .square-name {
-  color: #22543d;
-}
-
-.type-exam {
-  background-color: #fed7d7;
-  border-color: #e53e3e;
-}
-.type-exam .square-name {
-  color: #9b2c2c;
-}
-
-.type-study {
-  background-color: #ebf8ff;
-  border-color: #3182ce;
-}
-.type-study .square-name {
-  color: #2b6cb0;
-}
-
-.type-club {
-  background-color: #e9d8fd;
-  border-color: #805ad5;
-}
-.type-club .square-name {
-  color: #553c9a;
-}
-
-.type-work {
-  background-color: #feebc8;
-  border-color: #d69e2e;
-}
-.type-work .square-name {
-  color: #975a16;
-}
-
-.type-event {
-  background-color: #fefcbf;
-  border-color: #b7791f;
-}
-.type-event .square-name {
-  color: #744210;
+@media (prefers-reduced-motion: reduce) {
+  .pieces-spot .is-turn { animation: none; }
+  .board-stage, .mm-view, .turn-action-btn { transition: none; }
 }

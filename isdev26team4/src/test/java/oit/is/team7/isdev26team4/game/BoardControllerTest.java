@@ -45,8 +45,8 @@ import oit.is.team7.isdev26team4.result.GraduationService.EnrollmentStatus;
 @AutoConfigureMockMvc(addFilters = false)
 class BoardControllerTest {
 
-  private static final int BOARD_WIDTH = 1200;
-  private static final int BOARD_HEIGHT = 850;
+  /** 盤面の大きさと座標は board/board-layout.json の値で確かめる（Issue #67）。 */
+  private static final BoardLayout LAYOUT = BoardLayout.loadDefault();
   private static final Pattern SQUARE_NODE_PATTERN = Pattern.compile("class=\"square-node[^\"]*\"");
 
   @Autowired
@@ -108,6 +108,84 @@ class BoardControllerTest {
   }
 
   @Test
+  @DisplayName("#67 AC1: マスが board-layout.json の座標に並び、盤面の大きさも JSON の値になる")
+  void boardUsesLayoutJsonCoordinatesAndSize() throws Exception {
+    MvcResult result = mockMvc.perform(get("/game"))
+        .andExpect(status().isOk())
+        .andExpect(model().attribute("boardWidth", LAYOUT.width()))
+        .andExpect(model().attribute("boardHeight", LAYOUT.height()))
+        .andExpect(content().string(containsString(
+            "width: " + LAYOUT.width() + "px; height: " + LAYOUT.height() + "px;")))
+        .andReturn();
+
+    @SuppressWarnings("unchecked")
+    List<BoardSquare> squares =
+        (List<BoardSquare>) result.getModelAndView().getModel().get("squares");
+    for (BoardLayout.SquarePosition position : LAYOUT.squares()) {
+      BoardSquare square = squares.get(position.id() - 1);
+      assertEquals(position.x(), square.x(), "x of square " + position.id());
+      assertEquals(position.y(), square.y(), "y of square " + position.id());
+    }
+
+    String html = result.getResponse().getContentAsString();
+    BoardLayout.SquarePosition first = LAYOUT.squares().get(0);
+    BoardLayout.SquarePosition last = LAYOUT.squares().get(LAYOUT.squares().size() - 1);
+    assertTrue(html.contains("left: " + first.x() + "px; top: " + first.y() + "px;"), "square 1 position");
+    assertTrue(html.contains("left: " + last.x() + "px; top: " + last.y() + "px;"), "square 100 position");
+  }
+
+  @Test
+  @DisplayName("#67 AC3・AC8: 中央に卒業の飾りがあり、マス100（卒業判定）から道がつながり、各マスに番号が出る")
+  void boardShowsGraduationLandmarkLinkAndSquareNumbers() throws Exception {
+    BoardLayout.Landmark graduation = LAYOUT.landmarks().get(0);
+    MvcResult result = mockMvc.perform(get("/game"))
+        .andExpect(status().isOk())
+        .andExpect(content().string(containsString("data-landmark-kind=\"GRADUATION\"")))
+        .andExpect(content().string(containsString("<span class=\"landmark-label\">卒業</span>")))
+        .andExpect(content().string(containsString("<div class=\"square-name\">卒業判定</div>")))
+        .andExpect(content().string(containsString("<div class=\"square-id\">100</div>")))
+        .andExpect(content().string(containsString("class=\"track-ring\"")))
+        .andExpect(content().string(containsString("class=\"track-link\"")))
+        .andReturn();
+
+    @SuppressWarnings("unchecked")
+    List<BoardController.LandmarkView> landmarks =
+        (List<BoardController.LandmarkView>) result.getModelAndView().getModel().get("landmarks");
+    assertEquals(1, landmarks.size());
+    assertEquals(graduation, landmarks.get(0).landmark());
+    BoardSquare goal = ((List<?>) result.getModelAndView().getModel().get("squares")).stream()
+        .map(BoardSquare.class::cast)
+        .filter(s -> s.id() == graduation.linkFrom())
+        .findFirst()
+        .orElseThrow();
+    assertEquals("卒業判定", goal.name());
+    assertTrue(landmarks.get(0).linkPath().startsWith("M" + goal.x() + "," + goal.y() + " "),
+        "link path should start at square " + graduation.linkFrom() + ": " + landmarks.get(0).linkPath());
+
+    // 既存のテストや操作が使う class 名・id は残す
+    String html = result.getResponse().getContentAsString();
+    assertTrue(html.contains("id=\"board-stage\""));
+    assertEquals(100, countMatches(SQUARE_NODE_PATTERN, html));
+  }
+
+  @Test
+  @DisplayName("#67: 道の曲線は各マスの中心を通る")
+  void smoothPathPassesThroughEverySquare() {
+    List<BoardSquare> squares = List.of(
+        new BoardSquare(1, 100, 100, "a", BoardSquare.TYPE_START),
+        new BoardSquare(2, 300, 120, "b", BoardSquare.TYPE_WORK),
+        new BoardSquare(3, 500, 300, "c", BoardSquare.TYPE_GOAL));
+    String open = BoardController.buildSmoothPath(squares, false);
+    assertTrue(open.startsWith("M100,100 C"), open);
+    assertTrue(open.endsWith(" 500,300"), open);
+    assertEquals(2, open.split(" C").length - 1);
+
+    String closed = BoardController.buildSmoothPath(squares, true);
+    assertEquals(3, closed.split(" C").length - 1);
+    assertTrue(closed.endsWith(" 100,100"), closed);
+  }
+
+  @Test
   @DisplayName("AC1: 盤面を開いたとき100マス以上のマップと4人の駒、および接続線データが表示される")
   void testBoardDisplaysAtLeast100SquaresAnd4Players() throws Exception {
     MvcResult result = mockMvc.perform(get("/game"))
@@ -131,9 +209,9 @@ class BoardControllerTest {
     for (int i = 0; i < squares.size(); i++) {
       BoardSquare square = squares.get(i);
       assertEquals(i + 1, square.id());
-      assertTrue(square.x() > 0 && square.x() < BOARD_WIDTH,
+      assertTrue(square.x() > 0 && square.x() < LAYOUT.width(),
           "square x out of board range: " + square);
-      assertTrue(square.y() > 0 && square.y() < BOARD_HEIGHT,
+      assertTrue(square.y() > 0 && square.y() < LAYOUT.height(),
           "square y out of board range: " + square);
     }
 

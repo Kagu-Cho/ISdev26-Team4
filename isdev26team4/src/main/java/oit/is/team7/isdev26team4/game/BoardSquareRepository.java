@@ -13,7 +13,8 @@ import org.springframework.stereotype.Repository;
 /**
  * 盤面のマス定義（1〜100マス）を一元管理して提供する窓口クラス。
  * 画面表示（BoardController）と移動判定（MovementService）の両方がこのクラスを参照する。
- * 将来 DB（schema.sql + MyBatis）から読み込む場合も、呼び出し側を変えずにこの内部実装だけを差し替える。
+ * マスの座標と盤面の大きさは {@link BoardLayout}（board/board-layout.json）から読み、
+ * マスの名前と種類はこのクラスの {@link #createDefaultSquares(BoardLayout)} で決める。
  */
 @Repository
 public class BoardSquareRepository {
@@ -23,20 +24,31 @@ public class BoardSquareRepository {
   private final List<BoardSquare> squares;
   private final Map<Integer, BoardSquare> squaresById;
   private final int maxSquareId;
+  private final BoardLayout layout;
 
   /**
    * Spring Boot 起動時に利用されるデフォルトコンストラクタ。
-   * 標準の100マス盤面を構築して保持する。
+   * 標準の配置ファイルを読み、標準の100マス盤面を構築して保持する。
    */
   @Autowired
   public BoardSquareRepository() {
-    this(createDefaultSquares());
+    this(createDefaultSquares(DefaultLayout.LAYOUT), DefaultLayout.LAYOUT);
+  }
+
+  /** 標準の配置ファイルは、最初に使うときに1回だけ読む。 */
+  private static final class DefaultLayout {
+    static final BoardLayout LAYOUT = BoardLayout.loadDefault();
   }
 
   /**
    * テストなどで任意の盤面マス定義へ差し替えるためのコンストラクタ。
+   * 盤面の大きさは、すべてのマスが収まるように座標から決める。
    */
   public BoardSquareRepository(List<BoardSquare> squares) {
+    this(squares, squares == null || squares.isEmpty() ? null : BoardLayout.fitting(squares));
+  }
+
+  private BoardSquareRepository(List<BoardSquare> squares, BoardLayout layout) {
     if (squares == null || squares.isEmpty()) {
       throw new IllegalArgumentException("盤面マスデータは1件以上指定してください");
     }
@@ -63,6 +75,7 @@ public class BoardSquareRepository {
     this.squares = List.copyOf(squares);
     this.squaresById = Collections.unmodifiableMap(indexMap);
     this.maxSquareId = squares.size();
+    this.layout = layout;
   }
 
   /** 盤面の全マスを定義順（読み取り専用リスト）で返す。 */
@@ -80,26 +93,32 @@ public class BoardSquareRepository {
     return maxSquareId;
   }
 
-  /**
-   * 標準100マスのすごろく盤面データを作成する。
-   * 下段（1年生・入学）から上段（4年生・卒業）に向かって登るS字蛇行コース（全100マス）。
-   */
+  /** 盤面の大きさ・飾り・区画などの配置データを返す。 */
+  public BoardLayout getLayout() {
+    return layout;
+  }
+
+  /** 標準の配置ファイルの座標で、標準100マスのすごろく盤面データを作成する。 */
   public static List<BoardSquare> createDefaultSquares() {
+    return createDefaultSquares(DefaultLayout.LAYOUT);
+  }
+
+  /**
+   * 指定した配置データの座標で、標準100マスのすごろく盤面データを作成する。
+   * 座標は配置データから取り、マスの名前と種類はマス番号から決める。
+   */
+  public static List<BoardSquare> createDefaultSquares(BoardLayout layout) {
+    if (layout.squares().size() != DEFAULT_SQUARE_COUNT) {
+      throw new IllegalArgumentException(
+          "標準盤面の配置データは" + DEFAULT_SQUARE_COUNT + "マス必要です（実際: " + layout.squares().size() + "）");
+    }
+    Map<Integer, BoardLayout.SquarePosition> positions = layout.positionsById();
     List<BoardSquare> defaultSquares = new ArrayList<>(DEFAULT_SQUARE_COUNT);
 
     for (int i = 1; i <= DEFAULT_SQUARE_COUNT; i++) {
-      int row = (i - 1) / 10; // 0〜9段
-      int col = (i - 1) % 10; // 0〜9列
-
-      // S字コースにするため、偶数段は左→右、奇数段は右→左の向きで X 座標を決める
-      int x;
-      if (row % 2 == 0) {
-        x = 75 + col * 115;
-      } else {
-        x = 75 + (9 - col) * 115;
-      }
-      // 下段（780px）から上段（78px）に向かって進むように Y 座標を決める
-      int y = 780 - (row * 78);
+      BoardLayout.SquarePosition position = positions.get(i);
+      int x = position.x();
+      int y = position.y();
 
       String type;
       String name;
@@ -107,8 +126,9 @@ public class BoardSquareRepository {
         type = BoardSquare.TYPE_START;
         name = "入学";
       } else if (i == DEFAULT_SQUARE_COUNT) {
+        // 卒業の判定は半期判定で行うため、表示名は「卒業判定」とする（中央の「卒業」は飾り）
         type = BoardSquare.TYPE_GOAL;
-        name = "卒業";
+        name = "卒業判定";
       } else if (i % 25 == 0) {
         // 25, 50, 75 マスは進級試験マス（50マス目は10の倍数でもあるが試験を優先する）
         type = BoardSquare.TYPE_EXAM;
