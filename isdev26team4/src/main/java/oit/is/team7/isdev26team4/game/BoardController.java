@@ -19,9 +19,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import oit.is.team7.isdev26team4.event.MonthlyActionService.MonthlyAction;
+import oit.is.team7.isdev26team4.event.SseEventHub;
 import oit.is.team7.isdev26team4.exam.SemesterExamService;
 import oit.is.team7.isdev26team4.game.GameRepository.AssessmentRecord;
 import oit.is.team7.isdev26team4.game.GameRepository.AssessmentResult;
@@ -39,7 +41,8 @@ public class BoardController {
   private static final int MAX_PLAYER_ID = 4;
   private static final List<String> PLAYER_COLORS = List.of("#e53e3e", "#3182ce", "#38a169", "#d69e2e");
 
-  public record Player(int id, String name, int currentSquareId, String color, boolean isTurn) {}
+  public record Player(int id, String name, int currentSquareId, String color, boolean isTurn) {
+  }
 
   /** 実試合表示（/games/{gameId}）で各参加者の詳細ステータスを表示するためのビューモデル。 */
   public record GamePlayerView(
@@ -60,35 +63,48 @@ public class BoardController {
       boolean worst,
       String color,
       boolean isTurn,
-      boolean viewer) {}
+      boolean viewer) {
+  }
 
   /** 直近半期の科目別決算結果を参加者単位でまとめた表示用データ。 */
   public record AssessmentPlayerSummary(
       int playerNumber,
       String displayName,
       int passedCount,
-      int earnedCredits) {}
+      int earnedCredits) {
+  }
 
   private final BoardSquareRepository boardSquareRepository;
   private final ObjectProvider<TurnService> turnServiceProvider;
   private final ObjectProvider<GameRepository> gameRepositoryProvider;
+  private final ObjectProvider<SseEventHub> sseEventHubProvider;
 
   /** BoardControllerTest 等で盤面プレビューだけを単体生成するためのコンストラクタ。 */
   public BoardController(BoardSquareRepository boardSquareRepository) {
-    this(boardSquareRepository, null, null);
+    this(boardSquareRepository, null, null, null);
+  }
+
+  /** 既存のコントローラ単体テストで使う依存Provider互換コンストラクタ。 */
+  public BoardController(
+      BoardSquareRepository boardSquareRepository,
+      ObjectProvider<TurnService> turnServiceProvider,
+      ObjectProvider<GameRepository> gameRepositoryProvider) {
+    this(boardSquareRepository, turnServiceProvider, gameRepositoryProvider, null);
   }
 
   @Autowired
   public BoardController(
       BoardSquareRepository boardSquareRepository,
       ObjectProvider<TurnService> turnServiceProvider,
-      ObjectProvider<GameRepository> gameRepositoryProvider) {
+      ObjectProvider<GameRepository> gameRepositoryProvider,
+      ObjectProvider<SseEventHub> sseEventHubProvider) {
     if (boardSquareRepository == null) {
       throw new IllegalArgumentException("盤面マスリポジトリは必須です");
     }
     this.boardSquareRepository = boardSquareRepository;
     this.turnServiceProvider = turnServiceProvider;
     this.gameRepositoryProvider = gameRepositoryProvider;
+    this.sseEventHubProvider = sseEventHubProvider;
   }
 
   @GetMapping("/game")
@@ -109,8 +125,7 @@ public class BoardController {
         new Player(1, "プレイヤー1", clamp(p1Pos, MIN_SQUARE_ID, maxSquareId), PLAYER_COLORS.get(0), activeTurn == 1),
         new Player(2, "プレイヤー2", clamp(p2Pos, MIN_SQUARE_ID, maxSquareId), PLAYER_COLORS.get(1), activeTurn == 2),
         new Player(3, "プレイヤー3", clamp(p3Pos, MIN_SQUARE_ID, maxSquareId), PLAYER_COLORS.get(2), activeTurn == 3),
-        new Player(4, "プレイヤー4", clamp(p4Pos, MIN_SQUARE_ID, maxSquareId), PLAYER_COLORS.get(3), activeTurn == 4)
-    );
+        new Player(4, "プレイヤー4", clamp(p4Pos, MIN_SQUARE_ID, maxSquareId), PLAYER_COLORS.get(3), activeTurn == 4));
 
     Player currentTurn = players.get(activeTurn - 1);
 
@@ -131,6 +146,38 @@ public class BoardController {
     String loginName = requireLoginName(principal);
     populateGameBoard(gameId, loginName, model);
     return "game";
+  }
+
+  @GetMapping("/games/{gameId}/events")
+  public SseEmitter gameEvents(
+      @PathVariable("gameId") UUID gameId,
+      @RequestParam(name = "knownVersion") long knownVersion,
+      Principal principal) {
+    String loginName = requireLoginName(principal);
+    if (knownVersion < 0) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "versionが不正です");
+    }
+    GameRepository repository = requireGameRepository();
+    GameState state = repository.findById(gameId)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "試合が見つかりません"));
+    boolean isParticipant = state.players().stream()
+        .anyMatch(player -> !player.cpu() && loginName.equals(player.loginName()));
+    if (!isParticipant) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "この試合の参加者ではありません");
+    }
+
+    SseEventHub hub = sseEventHubProvider == null ? null : sseEventHubProvider.getIfAvailable();
+    if (hub == null) {
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "SSE配信を利用できません");
+    }
+    String key = gameEventKey(gameId);
+    SseEmitter emitter = hub.subscribe(key);
+    GameState latestState = repository.findById(gameId)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "試合が見つかりません"));
+    if (latestState.version() > knownVersion) {
+      hub.publishUpdate(key);
+    }
+    return emitter;
   }
 
   @PostMapping("/games/{gameId}/turns")
@@ -172,8 +219,16 @@ public class BoardController {
       redirectAttributes.addFlashAttribute("turnMessage", "すでに処理済みの操作です: " + result.summaryMessage());
     } else {
       redirectAttributes.addFlashAttribute("turnMessage", result.summaryMessage());
+      SseEventHub hub = sseEventHubProvider == null ? null : sseEventHubProvider.getIfAvailable();
+      if (hub != null) {
+        hub.publishUpdate(gameEventKey(gameId));
+      }
     }
     return "redirect:/games/" + gameId;
+  }
+
+  private static String gameEventKey(UUID gameId) {
+    return "game:" + gameId;
   }
 
   private void populateGameBoard(UUID gameId, String loginName, Model model) {

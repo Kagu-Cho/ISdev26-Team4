@@ -3,7 +3,6 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta th:if="${alreadyJoinedRoom and !gameStarted}" http-equiv="refresh" content="5">
   <title th:text="${room.roomName}">Room</title>
 </head>
 
@@ -31,6 +30,13 @@
       別のルームに参加中のため、このルームには参加できません。
     </p>
   </main>
+  <script th:if="${isLoggedIn and !gameStarted}"
+    th:attr="data-room-number=${roomNumber},data-known-participants=${room.participantCount},data-known-started=${gameStarted}">
+      const roomEvents = new EventSource('/Enter/' + encodeURIComponent(document.currentScript.dataset.roomNumber)
+        + '/events?knownParticipants=' + encodeURIComponent(document.currentScript.dataset.knownParticipants)
+        + '&knownStarted=' + encodeURIComponent(document.currentScript.dataset.knownStarted));
+      roomEvents.addEventListener('update', () => window.location.reload());
+    </script>
 </body>
 
 </html>
