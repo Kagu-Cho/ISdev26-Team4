@@ -209,7 +209,8 @@ class TurnServiceTest {
     assertFalse(aliceAfter.circleMember());
     assertEquals(2000, aliceAfter.money());
     assertEquals(2, aliceAfter.connections());
-    assertEquals(93, aliceAfter.academic());
+    // マス3は神講義（#65）。勉強していないので学力+3: 95 - 2 + 3
+    assertEquals(96, aliceAfter.academic());
     assertEquals(2, r1.gameState().currentPlayerNumber());
 
     // bob は所持金5000 で入部成功 (-3000円, 人脈+1)、その後 CPU2, CPU3 が連続実行されて月2の alice に戻る
@@ -394,13 +395,14 @@ class TurnServiceTest {
     // 正常実行 (version 0 -> 1)
     TurnExecutionResult first = service.executeTurn(gameId, "alice", MonthlyAction.PART_TIME, "req-idem", 0);
     assertFalse(first.idempotentReplay());
-    assertEquals(30000, first.gameState().players().get(0).money());
+    // マス4は面倒な飲み会（#65）。サークルに参加していないので-5,000円: 10,000 + 20,000 - 5,000
+    assertEquals(25000, first.gameState().players().get(0).money());
     assertEquals(1L, first.gameState().version());
 
     // 同じ requestId + 同じ action なら古い version=0 のままでも冪等返却し、所持金やversionを増やさない
     TurnExecutionResult replay = service.executeTurn(gameId, "alice", MonthlyAction.PART_TIME, "req-idem", 0);
     assertTrue(replay.idempotentReplay());
-    assertEquals(30000, replay.gameState().players().get(0).money());
+    assertEquals(25000, replay.gameState().players().get(0).money());
     assertEquals(1L, replay.gameState().version());
 
     // 同じ requestId を別の action や別のユーザーで再利用すると 409
@@ -1455,9 +1457,9 @@ class TurnServiceTest {
     insertMonth6Game(10000, 10000, 10000, 10000);
     jdbcTemplate.update("UPDATE game_player SET next_pass_rate_bonus = -10 WHERE participant_id = ?",
         p1Id.toString());
-    // 出目1（2→3 講義マス）、全員勉強で学力60 → 合格率70%。乱数0.6は
-    // 補正なし（70%）なら合格、aliceだけ補正-10（60%）なので不合格
-    TurnService service = newFixedTurnService(1, 0, 0.90, 0.6);
+    // 出目1（2→3 神講義）、全員勉強で学力 50 + 10 + 10 = 70 → 合格率75%。乱数0.7は
+    // 補正なし（75%）なら合格、aliceだけ補正-10（65%）なので不合格
+    TurnService service = newFixedTurnService(1, 0, 0.90, 0.7);
 
     TurnExecutionResult result = service.executeTurn(gameId, "alice", MonthlyAction.STUDY, "req-hap-3", 0);
 
@@ -1465,6 +1467,65 @@ class TurnServiceTest {
     assertEquals(0, saved.players().get(0).credits(), "alice は補正-10で全科目不合格");
     assertEquals(16, saved.players().get(1).credits(), "CPU1 は補正なしで全科目合格");
     assertEquals(0, saved.players().get(0).nextPassRateBonus(), "判定後は0に戻る");
+  }
+
+  // ---- Issue #65 良い・悪いマス ----
+
+  /** 1か月目・全員同じマスから始める盤面を作る。 */
+  private void insertGameAllAt(int squareId) {
+    List<PlayerState> players = List.of(
+        human(p1Id, 1, "alice", squareId, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p2Id, 2, "CPU1", squareId, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", squareId, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", squareId, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        gameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+  }
+
+  @Test
+  @DisplayName("#65 AC2/AC5: 勉強して鬼教授の講義に止まると影響なし、アルバイトしたCPUは次の半期の合格率-10")
+  void oniProfessorSquareDependsOnAction() {
+    insertGameAllAt(3);
+    // 出目3（3→6 鬼教授の講義）。CPUの行動はアルバイト（インデックス2）
+    TurnService service = newFixedTurnService(3, 2, 0.90, 0.0);
+
+    TurnExecutionResult result = service.executeTurn(gameId, "alice", MonthlyAction.STUDY, "req-oni-1", 0);
+
+    GameState saved = result.gameState();
+    assertEquals(0, saved.players().get(0).nextPassRateBonus(), "alice は勉強したので影響なし");
+    assertEquals(-10, saved.players().get(1).nextPassRateBonus(), "CPU1 はアルバイトしたので-10");
+    assertTrue(result.summaryMessage().contains("[鬼教授の講義: 予習していたので影響なし]"),
+        result.summaryMessage());
+  }
+
+  @Test
+  @DisplayName("#65 AC3: アルバイトして鬼教授の講義に止まると、次の半期判定で合格率が10ポイント下がる")
+  void oniProfessorPenaltyIsUsedInSemester() {
+    insertMonth6Game(10000, 10000, 10000, 10000);
+    jdbcTemplate.update("UPDATE game_player SET square_id = 3 WHERE game_id = ?", gameId.toString());
+    // 出目3（3→6 鬼教授の講義）。alice はアルバイト（学力 50 - 2 = 48 → 合格率64%、補正-10で54%）。
+    // CPUは勉強（学力60 → 70%）。乱数0.6は alice だけ不合格
+    TurnService service = newFixedTurnService(3, 0, 0.90, 0.6);
+
+    TurnExecutionResult result = service.executeTurn(gameId, "alice", MonthlyAction.PART_TIME, "req-oni-2", 0);
+
+    GameState saved = result.gameState();
+    assertEquals(0, saved.players().get(0).credits());
+    assertEquals(16, saved.players().get(1).credits());
+    assertEquals(0, saved.players().get(0).nextPassRateBonus(), "判定後は0に戻る");
+  }
+
+  @Test
+  @DisplayName("#65 AC4: アルバイトしてホワイトバイトに止まると、月の収入に加えて+10,000円")
+  void whiteJobSquareAddsMoney() {
+    insertGameAllAt(4);
+    // 出目3（4→7 ホワイトバイト）
+    TurnService service = newFixedTurnService(3, 0, 0.90, 0.0);
+
+    TurnExecutionResult result = service.executeTurn(gameId, "alice", MonthlyAction.PART_TIME, "req-white-1", 0);
+
+    assertEquals(40000, result.gameState().players().get(0).money());
+    assertTrue(result.summaryMessage().contains("[ホワイトバイト: 所持金+10,000円]"), result.summaryMessage());
   }
 
   private static final class SequenceRandom implements RandomGenerator {

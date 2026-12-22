@@ -156,6 +156,11 @@ public class MovementService {
   }
 
   /** 6面サイコロの出目（1〜6）を生成する。 */
+  /** マスの種類を返す（良い・悪いマスの効果を TurnService で判定するため）。 */
+  public String squareTypeAt(int squareId) {
+    return boardSquareRepository.findById(squareId).map(BoardSquare::type).orElse("");
+  }
+
   public int rollDice() {
     return random.nextInt(MIN_DICE, MAX_DICE + 1);
   }

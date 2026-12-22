@@ -86,6 +86,10 @@ public class BoardSquareRepository {
    */
   public static List<BoardSquare> createDefaultSquares() {
     List<BoardSquare> defaultSquares = new ArrayList<>(DEFAULT_SQUARE_COUNT);
+    // 講義・サークル・バイトは、同じ種類の中で良いマスと悪いマスを交互に並べる（最初は良いマス）
+    int studyCount = 0;
+    int clubCount = 0;
+    int workCount = 0;
 
     for (int i = 1; i <= DEFAULT_SQUARE_COUNT; i++) {
       int row = (i - 1) / 10; // 0〜9段
@@ -122,14 +126,17 @@ public class BoardSquareRepository {
         type = BoardSquare.TYPE_HAPPENING;
         name = "ハプニング";
       } else if (i % 3 == 0) {
-        type = BoardSquare.TYPE_STUDY;
-        name = "講義";
+        boolean good = studyCount++ % 2 == 0;
+        type = good ? BoardSquare.TYPE_STUDY_GOOD : BoardSquare.TYPE_STUDY_BAD;
+        name = good ? "神講義" : "鬼教授の講義";
       } else if (i % 2 == 0) {
-        type = BoardSquare.TYPE_CLUB;
-        name = "サークル";
+        boolean good = clubCount++ % 2 == 0;
+        type = good ? BoardSquare.TYPE_CLUB_GOOD : BoardSquare.TYPE_CLUB_BAD;
+        name = good ? "楽しい合宿" : "面倒な飲み会";
       } else {
-        type = BoardSquare.TYPE_WORK;
-        name = "バイト";
+        boolean good = workCount++ % 2 == 0;
+        type = good ? BoardSquare.TYPE_WORK_GOOD : BoardSquare.TYPE_WORK_BAD;
+        name = good ? "ホワイトバイト" : "ブラックバイト";
       }
 
       defaultSquares.add(new BoardSquare(i, x, y, name, type));

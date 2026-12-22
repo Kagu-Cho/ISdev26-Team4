@@ -14,6 +14,13 @@ public record BoardSquare(int id, int x, int y, String name, String type) {
   public static final String TYPE_CLUB = "CLUB";
   public static final String TYPE_WORK = "WORK";
   public static final String TYPE_HAPPENING = "HAPPENING";
+  // 良い・悪いマス（Issue #65）。止まった月の行動で効果が変わる
+  public static final String TYPE_STUDY_GOOD = "STUDY_GOOD";
+  public static final String TYPE_STUDY_BAD = "STUDY_BAD";
+  public static final String TYPE_CLUB_GOOD = "CLUB_GOOD";
+  public static final String TYPE_CLUB_BAD = "CLUB_BAD";
+  public static final String TYPE_WORK_GOOD = "WORK_GOOD";
+  public static final String TYPE_WORK_BAD = "WORK_BAD";
 
   public BoardSquare {
     if (id < 1) {
