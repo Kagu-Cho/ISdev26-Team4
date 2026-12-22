@@ -117,8 +117,19 @@ a { color: inherit; }
 }
 .square-name { font-size: 13px; color: var(--ink-soft); white-space: nowrap; }
 
-.type-start, .type-goal { width: 116px; }
-.type-start .stamp { background: var(--ink); }
+.type-goal { width: 116px; }
+/* 入学マス（スタート）は、中央の「卒業」の飾りと同じくらい大きな札にする。駒は札の中に並べる */
+.square-node.type-start {
+  width: 280px; height: 170px; border-radius: 28px; gap: 0;
+  border: 3px solid #4a4038; box-shadow: 3px 5px 0 rgba(42, 36, 32, .3);
+  background: linear-gradient(160deg, #f6dde2, #e8b9c4);
+}
+.square-node.type-start::after { display: none; }
+.square-node.type-start .stamp { display: none; }
+.square-node.type-start .square-name { font: 400 56px/1 var(--f-display); color: var(--ink); }
+.square-node.type-start .square-id { top: 10px; left: 14px; font-size: 18px; }
+.square-node.type-start .pieces-spot { bottom: 14px; }
+.square-node.type-start .pieces-spot .piece + .piece { margin-left: 6px; }
 .type-goal { background: #fff1c2; }
 .type-goal .stamp { background: var(--gold); }
 .type-study .stamp { background: #5f80a3; }
@@ -188,7 +199,7 @@ a { color: inherit; }
 .mm-dot { fill: #8a7e6b; }
 .mm-dot.mm-exam { fill: var(--shu); }
 .mm-dot.mm-event, .mm-dot.mm-goal { fill: var(--gold); }
-.mm-dot.mm-start { fill: var(--ink); }
+.mm-dot.mm-start { fill: #e8b9c4; stroke: #4a4038; stroke-width: 8; }
 .mm-piece { stroke: #fff; stroke-width: 22; }
 .mm-piece.c1 { fill: var(--c1); }
 .mm-piece.c2 { fill: var(--c2); }

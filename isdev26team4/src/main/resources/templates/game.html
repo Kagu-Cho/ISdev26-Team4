@@ -111,9 +111,9 @@
             <rect class="mm-landmark" rx="30"
                   th:attr="x=${lm.landmark.x - lm.landmark.width / 2}, y=${lm.landmark.y - lm.landmark.height / 2}, width=${lm.landmark.width}, height=${lm.landmark.height}"/>
           </th:block>
-          <circle th:each="square : ${squares}" class="mm-dot" r="17"
+          <circle th:each="square : ${squares}" class="mm-dot"
                   th:classappend="|mm-${#strings.toLowerCase(square.type)}|"
-                  th:attr="cx=${square.x}, cy=${square.y}"/>
+                  th:attr="cx=${square.x}, cy=${square.y}, r=${square.type == 'START'} ? 70 : 17"/>
           <!-- 自分の駒はほかの駒の下に隠れないよう最後に描く -->
           <th:block th:each="pass : ${ {false, true} }">
             <g th:each="player : ${players}" th:if="${(player.id == viewerPlayerNumber) == pass}"
