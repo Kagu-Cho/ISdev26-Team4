@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,6 +58,14 @@ class BoardControllerTest {
 
   @MockitoBean
   private TurnService turnService;
+
+    @MockitoBean
+    private BoardSquareMapper boardSquareMapper;
+
+    @BeforeEach
+    void provideDefaultBoardSquares() {
+        when(boardSquareMapper.findAll()).thenReturn(BoardSquareTestFixtures.defaultSquares());
+    }
 
   private static PlayerState player(int number, String name) {
     return new PlayerState(UUID.randomUUID(), number, name, name, 1, 0, 0, 0, 0, false, false,

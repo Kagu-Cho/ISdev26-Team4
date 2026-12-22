@@ -20,7 +20,8 @@ import oit.is.team7.isdev26team4.result.GraduationService.EnrollmentStatus;
 
 class MovementServiceTest {
 
-  private final MovementService service = new MovementService();
+  private final MovementService service = new MovementService(
+      new BoardSquareRepository(BoardSquareTestFixtures.defaultSquares()));
 
   private static GameTurnState standardFourPlayers(int month, int currentPlayerNumber) {
     return new GameTurnState(
@@ -193,7 +194,7 @@ class MovementServiceTest {
         assertEquals(7, bound);
         return 6;
       }
-    });
+    }, new BoardSquareRepository(BoardSquareTestFixtures.defaultSquares()));
 
     MoveOutcome outcome = fixedDiceService.moveWithRandomDice(standardFourPlayers(1, 1), 1);
     assertEquals(6, outcome.rolledNumber());
@@ -228,7 +229,7 @@ class MovementServiceTest {
   @Test
   void followsReplacedSquareTypesFromSharedRepository() {
     // 標準盤面をベースに、マス10をSTUDY、マス12をEVENTへ変更した差し替え盤面を用意する
-    List<BoardSquare> customSquares = new ArrayList<>(BoardSquareRepository.createDefaultSquares());
+    List<BoardSquare> customSquares = new ArrayList<>(BoardSquareTestFixtures.defaultSquares());
     BoardSquare square10 = customSquares.get(9);
     customSquares.set(9, new BoardSquare(10, square10.x(), square10.y(), "特別講義", BoardSquare.TYPE_STUDY));
     BoardSquare square12 = customSquares.get(11);
@@ -312,7 +313,8 @@ class MovementServiceTest {
 
   @Test
   void rejectsNonContiguousOrInvalidBoardSquaresInRepository() {
-    assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(null));
+    assertThrows(IllegalArgumentException.class,
+      () -> new BoardSquareRepository((List<BoardSquare>) null));
     assertThrows(IllegalArgumentException.class, () -> new BoardSquareRepository(List.of()));
 
     // 欠番を含む盤面（1, 3）は移動先計算と整合しないためコンストラクタで拒否する

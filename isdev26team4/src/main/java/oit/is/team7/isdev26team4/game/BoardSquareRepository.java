@@ -1,6 +1,5 @@
 package oit.is.team7.isdev26team4.game;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,24 +12,30 @@ import org.springframework.stereotype.Repository;
 /**
  * 盤面のマス定義（1〜100マス）を一元管理して提供する窓口クラス。
  * 画面表示（BoardController）と移動判定（MovementService）の両方がこのクラスを参照する。
- * 将来 DB（schema.sql + MyBatis）から読み込む場合も、呼び出し側を変えずにこの内部実装だけを差し替える。
+ * DB（schema.sql）から MyBatis Mapper 経由でマスタを読み込み、呼び出し側へ提供する。
  */
 @Repository
 public class BoardSquareRepository {
 
   public static final int DEFAULT_SQUARE_COUNT = 100;
 
+  private final BoardSquareMapper mapper;
   private final List<BoardSquare> squares;
   private final Map<Integer, BoardSquare> squaresById;
   private final int maxSquareId;
 
   /**
-   * Spring Boot 起動時に利用されるデフォルトコンストラクタ。
-   * 標準の100マス盤面を構築して保持する。
+   * Spring Boot 起動時に利用されるコンストラクタ。標準盤面をDBから読み込む。
    */
   @Autowired
-  public BoardSquareRepository() {
-    this(createDefaultSquares());
+  public BoardSquareRepository(BoardSquareMapper mapper) {
+    if (mapper == null) {
+      throw new IllegalArgumentException("盤面マッパーは必須です");
+    }
+    this.mapper = mapper;
+    this.squares = List.of();
+    this.squaresById = Map.of();
+    this.maxSquareId = 0;
   }
 
   /**
@@ -60,6 +65,7 @@ public class BoardSquareRepository {
       indexMap.put(square.id(), square);
     }
 
+    this.mapper = null;
     this.squares = List.copyOf(squares);
     this.squaresById = Collections.unmodifiableMap(indexMap);
     this.maxSquareId = squares.size();
@@ -67,69 +73,23 @@ public class BoardSquareRepository {
 
   /** 盤面の全マスを定義順（読み取り専用リスト）で返す。 */
   public List<BoardSquare> findAll() {
-    return squares;
+    return mapper == null ? squares : validateMapperSquares(mapper.findAll());
   }
 
   /** 指定したマスIDに対応するマス情報を返す。存在しない場合は空を返す。 */
   public Optional<BoardSquare> findById(int squareId) {
-    return Optional.ofNullable(squaresById.get(squareId));
+    if (mapper == null) {
+      return Optional.ofNullable(squaresById.get(squareId));
+    }
+    return findAll().stream().filter(square -> square.id() == squareId).findFirst();
   }
 
   /** 盤面内の最大マスID（標準盤面では100）を返す。 */
   public int getMaxSquareId() {
-    return maxSquareId;
+    return mapper == null ? maxSquareId : findAll().size();
   }
 
-  /**
-   * 標準100マスのすごろく盤面データを作成する。
-   * 下段（1年生・入学）から上段（4年生・卒業）に向かって登るS字蛇行コース（全100マス）。
-   */
-  public static List<BoardSquare> createDefaultSquares() {
-    List<BoardSquare> defaultSquares = new ArrayList<>(DEFAULT_SQUARE_COUNT);
-
-    for (int i = 1; i <= DEFAULT_SQUARE_COUNT; i++) {
-      int row = (i - 1) / 10; // 0〜9段
-      int col = (i - 1) % 10; // 0〜9列
-
-      // S字コースにするため、偶数段は左→右、奇数段は右→左の向きで X 座標を決める
-      int x;
-      if (row % 2 == 0) {
-        x = 75 + col * 115;
-      } else {
-        x = 75 + (9 - col) * 115;
-      }
-      // 下段（780px）から上段（78px）に向かって進むように Y 座標を決める
-      int y = 780 - (row * 78);
-
-      String type;
-      String name;
-      if (i == 1) {
-        type = BoardSquare.TYPE_START;
-        name = "入学";
-      } else if (i == DEFAULT_SQUARE_COUNT) {
-        type = BoardSquare.TYPE_GOAL;
-        name = "卒業";
-      } else if (i % 25 == 0) {
-        // 25, 50, 75 マスは進級試験マス（50マス目は10の倍数でもあるが試験を優先する）
-        type = BoardSquare.TYPE_EXAM;
-        name = "進級試験";
-      } else if (i % 10 == 0) {
-        // 50, 100 を除く 10 の倍数（10, 20, 30, 40, 60, 70, 80, 90）は交流マス
-        type = BoardSquare.TYPE_EVENT;
-        name = "大学祭";
-      } else if (i % 3 == 0) {
-        type = BoardSquare.TYPE_STUDY;
-        name = "講義";
-      } else if (i % 2 == 0) {
-        type = BoardSquare.TYPE_CLUB;
-        name = "サークル";
-      } else {
-        type = BoardSquare.TYPE_WORK;
-        name = "バイト";
-      }
-
-      defaultSquares.add(new BoardSquare(i, x, y, name, type));
-    }
-    return defaultSquares;
+  private static List<BoardSquare> validateMapperSquares(List<BoardSquare> rows) {
+    return new BoardSquareRepository(rows).squares;
   }
 }

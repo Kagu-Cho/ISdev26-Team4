@@ -128,15 +128,6 @@ public class MovementService {
   private final RandomGenerator random;
   private final BoardSquareRepository boardSquareRepository;
 
-  public MovementService() {
-    this(new Random(), new BoardSquareRepository());
-  }
-
-  /** テストでサイコロ出目乱数を固定するためのコンストラクタ。 */
-  public MovementService(RandomGenerator random) {
-    this(random, new BoardSquareRepository());
-  }
-
   /** Spring DI およびテストで盤面マスリポジトリを差し替えるためのコンストラクタ。 */
   @Autowired
   public MovementService(BoardSquareRepository boardSquareRepository) {
