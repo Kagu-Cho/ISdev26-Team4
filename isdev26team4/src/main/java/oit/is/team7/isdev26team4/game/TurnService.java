@@ -32,6 +32,8 @@ import oit.is.team7.isdev26team4.game.MovementService.MoveOutcome;
 import oit.is.team7.isdev26team4.game.MovementService.PlayerMoveState;
 import oit.is.team7.isdev26team4.event.HappeningService;
 import oit.is.team7.isdev26team4.event.HappeningService.Happening;
+import oit.is.team7.isdev26team4.event.SquareEffectService;
+import oit.is.team7.isdev26team4.event.SquareEffectService.SquareEffect;
 import oit.is.team7.isdev26team4.exam.SemesterExamService;
 import oit.is.team7.isdev26team4.exam.SemesterExamService.CourseResult;
 import oit.is.team7.isdev26team4.exam.SemesterExamService.SemesterResult;
@@ -77,7 +79,8 @@ public class TurnService {
       int academicAfter,
       int connectionsAfter,
       int moneyAfter,
-      String happeningMessage) {
+      String happeningMessage,
+      String squareEffectMessage) {
   }
 
   /** 人間手番＋後続CPU手番の一連の処理結果。 */
@@ -348,6 +351,18 @@ public class TurnService {
       happeningMessage = happening.name() + "（" + happening.effect() + "）";
     }
 
+    // 5. 良い・悪いマス: 止まったマスの種類と、この月の行動で効果が決まる
+    String squareEffectMessage = null;
+    SquareEffect squareEffect = SquareEffectService.effectOf(
+        movementService.squareTypeAt(moveOutcome.movedTo()), action);
+    if (squareEffect != null) {
+      academicAfterEvent = Math.max(0, Math.min(100, academicAfterEvent + squareEffect.academic()));
+      moneyAfterEvent = Math.max(0, moneyAfterEvent + squareEffect.money());
+      connectionsAfterEvent += squareEffect.connections();
+      nextPassRateBonus += squareEffect.passRateBonus();
+      squareEffectMessage = squareEffect.message();
+    }
+
     PlayerState updatedActor = new PlayerState(
         actor.participantId(),
         actor.playerNumber(),
@@ -388,7 +403,8 @@ public class TurnService {
         updatedActor.academic(),
         updatedActor.connections(),
         updatedActor.money(),
-        happeningMessage);
+        happeningMessage,
+        squareEffectMessage);
 
     if (!moveOutcome.roundCompleted()) {
       GameState next = new GameState(
@@ -714,6 +730,9 @@ public class TurnService {
       sb.append("[ゴール到達!]");
     } else if (step.happeningMessage() != null) {
       sb.append("[ハプニング: ").append(step.happeningMessage()).append("]");
+    }
+    if (step.squareEffectMessage() != null) {
+      sb.append("[").append(step.squareEffectMessage()).append("]");
     }
     return sb.toString();
   }

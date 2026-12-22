@@ -318,3 +318,12 @@ body {
 .type-happening .square-name {
   color: #22543d;
 }
+
+/* 良い・悪いマス（#65）: 良いマスは元の色、悪いマスは同じ色で枠を赤の破線にする */
+.type-study_good, .type-study_bad { background-color: #ebf8ff; border-color: #3182ce; }
+.type-club_good, .type-club_bad { background-color: #e9d8fd; border-color: #805ad5; }
+.type-work_good, .type-work_bad { background-color: #feebc8; border-color: #d69e2e; }
+.type-study_bad, .type-club_bad, .type-work_bad { border-color: #e53e3e; border-style: dashed; }
+.type-study_good .square-name, .type-study_bad .square-name { color: #2b6cb0; }
+.type-club_good .square-name, .type-club_bad .square-name { color: #553c9a; }
+.type-work_good .square-name, .type-work_bad .square-name { color: #975a16; }
