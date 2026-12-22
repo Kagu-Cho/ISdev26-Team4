@@ -38,10 +38,11 @@ class MovementServiceTest {
   void moveNormalAndAdvanceToNextPlayerWithoutAdvancingMonth() {
     GameTurnState state = standardFourPlayers(1, 1);
 
-    MoveOutcome outcome = service.moveAndAdvanceTurn(state, 1, 4);
+    // マス5はハプニングマス（#64）になったため、出目3でマス4（サークル）に止まる
+    MoveOutcome outcome = service.moveAndAdvanceTurn(state, 1, 3);
 
     assertEquals(1, outcome.movedFrom());
-    assertEquals(5, outcome.movedTo());
+    assertEquals(4, outcome.movedTo());
     assertEquals(LandingEventType.NONE, outcome.landingEventType());
     assertFalse(outcome.hasReachedGoal());
     assertEquals(0, outcome.firstGoalMonth());

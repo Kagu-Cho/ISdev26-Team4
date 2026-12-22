@@ -117,6 +117,10 @@ public class BoardSquareRepository {
         // 50, 100 を除く 10 の倍数（10, 20, 30, 40, 60, 70, 80, 90）は交流マス
         type = BoardSquare.TYPE_EVENT;
         name = "大学祭";
+      } else if (i % 10 == 5 || i % 10 == 8) {
+        // 各10マスの5と8はハプニングマス（25, 75 は上で進級試験になる）
+        type = BoardSquare.TYPE_HAPPENING;
+        name = "ハプニング";
       } else if (i % 3 == 0) {
         type = BoardSquare.TYPE_STUDY;
         name = "講義";

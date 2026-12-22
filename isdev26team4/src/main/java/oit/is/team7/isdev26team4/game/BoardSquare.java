@@ -13,6 +13,7 @@ public record BoardSquare(int id, int x, int y, String name, String type) {
   public static final String TYPE_STUDY = "STUDY";
   public static final String TYPE_CLUB = "CLUB";
   public static final String TYPE_WORK = "WORK";
+  public static final String TYPE_HAPPENING = "HAPPENING";
 
   public BoardSquare {
     if (id < 1) {
@@ -34,5 +35,10 @@ public record BoardSquare(int id, int x, int y, String name, String type) {
   /** このマスが交流イベントを発生させるマスかどうかを返す。 */
   public boolean isEvent() {
     return TYPE_EVENT.equals(type);
+  }
+
+  /** このマスがハプニング（出来事カードを引く）マスかどうかを返す。 */
+  public boolean isHappening() {
+    return TYPE_HAPPENING.equals(type);
   }
 }

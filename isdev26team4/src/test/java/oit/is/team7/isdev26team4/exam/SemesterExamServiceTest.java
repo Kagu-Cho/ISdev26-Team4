@@ -104,6 +104,34 @@ class SemesterExamServiceTest {
     assertEquals(10, result.courses().get(9).courseNumber());
   }
 
+  // #64: ハプニングによる次の半期の補正
+  @Test
+  void 合格率の補正は加算され0から95パーセントに収まる() {
+    assertEquals(0.40, service.passRate(ACADEMIC_FOR_50_PERCENT, false, -10), 1e-9);
+    assertEquals(0.60, service.passRate(ACADEMIC_FOR_50_PERCENT, false, 10), 1e-9);
+    assertEquals(0.0, service.passRate(0, false, -50), 1e-9);
+    assertEquals(0.95, service.passRate(100, true, 10), 1e-9);
+  }
+
+  @Test
+  void 過去問確定の科目は人脈0でも過去問ありになる() {
+    // 人脈0なので通常は過去問なし。先頭1科目だけ過去問ありになり、合格率70%（乱数0.6で合格）
+    SemesterResult result = new SemesterExamService(new FixedRandom(draws(repeat(0.0), repeat(0.6))))
+        .settle(0, ACADEMIC_FOR_50_PERCENT, 0, 8, 0, 1, 0);
+    assertTrue(result.courses().get(0).pastExamObtained());
+    assertTrue(result.courses().get(0).passed());
+    assertTrue(result.courses().subList(1, 8).stream().noneMatch(CourseResult::passed));
+  }
+
+  @Test
+  void 落単は合格した科目を後ろから1科目不合格にする() {
+    SemesterResult result = new SemesterExamService(new FixedRandom(draws(repeat(0.0), repeat(0.0))))
+        .settle(0, ACADEMIC_FOR_50_PERCENT, 0, 8, 0, 0, 1);
+    assertEquals(14, result.earnedCredits());
+    assertTrue(!result.courses().get(7).passed());
+    assertTrue(result.courses().get(6).passed());
+  }
+
   @Test
   void 科目数が8未満や10より多いと例外になる() {
     assertThrows(IllegalArgumentException.class, () -> service.settle(0, 50, 0, 7));

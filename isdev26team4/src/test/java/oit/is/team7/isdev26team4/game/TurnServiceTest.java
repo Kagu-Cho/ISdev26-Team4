@@ -184,7 +184,8 @@ class TurnServiceTest {
 
     PlayerState cpu1After = saved.players().get(1);
     assertEquals(5, cpu1After.squareId());
-    assertEquals(48, cpu1After.academic());
+    // マス5はハプニングマス（#64）。乱数0.10で「急にすべてを理解した」（学力+15）を引く: 50 - 2 + 15
+    assertEquals(63, cpu1After.academic());
     assertEquals(30000, cpu1After.money());
   }
 
@@ -711,7 +712,8 @@ class TurnServiceTest {
     TurnExecutionResult first = service.executeTurn(
         remedialGameId, "alice", MonthlyAction.STUDY, "  req-trim-1  ", 0);
     assertFalse(first.idempotentReplay());
-    assertEquals(LandingEventType.NONE, first.executedSteps().get(0).landingEventType());
+    // 92 → 95 はハプニングマス（#64、留年中も起きる）。交流イベントは起きない
+    assertEquals(LandingEventType.HAPPENING, first.executedSteps().get(0).landingEventType());
     assertFalse(first.executedSteps().get(0).exchangeSucceeded());
     assertEquals(2, first.gameState().players().get(0).connections());
 
@@ -1397,6 +1399,68 @@ class TurnServiceTest {
         .andExpect(status().isOk())
         .andExpect(content().string(containsString("あなたの手番です")))
         .andExpect(content().string(not(containsString("name=\"intensiveCourses\""))));
+  }
+
+  // ---- Issue #64 ハプニングマス ----
+
+  /** 1か月目・全員マス2。出目3で全員がマス5（ハプニング）に止まる盤面を作る。 */
+  private void insertGameBeforeHappening(int aliceMoney) {
+    List<PlayerState> players = List.of(
+        human(p1Id, 1, "alice", 2, 0, 50, 0, aliceMoney, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p2Id, 2, "CPU1", 2, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 2, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 2, 0, 50, 0, 10000, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        gameId, GameStatus.PLAYING, 1, 1, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+  }
+
+  @Test
+  @DisplayName("#64 AC2/AC5: ハプニングマスで「親の機嫌がいい」を引くと所持金+30,000円、手番メッセージに表示、再送しても二重適用しない")
+  void happeningIsAppliedAndShownOnce() {
+    insertGameBeforeHappening(10000);
+    // 出目3（2→5）。出来事の抽選に使う乱数0.35は「親の機嫌がいい」
+    TurnService service = newFixedTurnService(3, 0, 0.35, 0.0);
+
+    TurnExecutionResult result = service.executeTurn(gameId, "alice", MonthlyAction.STUDY, "req-hap-1", 0);
+
+    assertEquals(LandingEventType.HAPPENING, result.executedSteps().get(0).landingEventType());
+    assertEquals(40000, result.gameState().players().get(0).money());
+    assertTrue(result.summaryMessage().contains("[ハプニング: 親の機嫌がいい（所持金+30,000円）]"),
+        result.summaryMessage());
+
+    TurnExecutionResult replay = service.executeTurn(gameId, "alice", MonthlyAction.STUDY, "req-hap-1", 0);
+    assertTrue(replay.idempotentReplay());
+    assertEquals(40000, gameRepository.findById(gameId).orElseThrow().players().get(0).money());
+  }
+
+  @Test
+  @DisplayName("#64 AC4: 所持金10,000円で「スマホの画面を割った」を引くと0円になる（負にならない）")
+  void happeningDoesNotMakeMoneyNegative() {
+    insertGameBeforeHappening(10000);
+    // 0.92 × 17.5 = 16.1 は「スマホの画面を割った」（15.0〜17.0）
+    TurnService service = newFixedTurnService(3, 0, 0.92, 0.0);
+
+    TurnExecutionResult result = service.executeTurn(gameId, "alice", MonthlyAction.STUDY, "req-hap-2", 0);
+
+    assertEquals(0, result.gameState().players().get(0).money());
+  }
+
+  @Test
+  @DisplayName("#64 AC3: 次の半期の合格率-10は半期判定で使われ、判定後に0へ戻る")
+  void nextSemesterPassRateBonusIsUsedAndReset() {
+    insertMonth6Game(10000, 10000, 10000, 10000);
+    jdbcTemplate.update("UPDATE game_player SET next_pass_rate_bonus = -10 WHERE participant_id = ?",
+        p1Id.toString());
+    // 出目1（2→3 講義マス）、全員勉強で学力60 → 合格率70%。乱数0.6は
+    // 補正なし（70%）なら合格、aliceだけ補正-10（60%）なので不合格
+    TurnService service = newFixedTurnService(1, 0, 0.90, 0.6);
+
+    TurnExecutionResult result = service.executeTurn(gameId, "alice", MonthlyAction.STUDY, "req-hap-3", 0);
+
+    GameState saved = result.gameState();
+    assertEquals(0, saved.players().get(0).credits(), "alice は補正-10で全科目不合格");
+    assertEquals(16, saved.players().get(1).credits(), "CPU1 は補正なしで全科目合格");
+    assertEquals(0, saved.players().get(0).nextPassRateBonus(), "判定後は0に戻る");
   }
 
   private static final class SequenceRandom implements RandomGenerator {
