@@ -94,6 +94,22 @@ class SemesterExamServiceTest {
     assertEquals(4 * CREDITS_PER_COURSE, result.earnedCredits());
   }
 
+  // #63: 集中講義で科目数が増えると、その数だけ判定する
+  @Test
+  void 科目数を10にすると10科目判定して最大20単位を得る() {
+    // 乱数はすべて0.0（過去問10回 + 合否10回）なので全科目合格
+    SemesterResult result = new SemesterExamService(new FixedRandom(new double[20])).settle(0, 50, 0, 10);
+    assertEquals(10, result.courses().size());
+    assertEquals(20, result.earnedCredits());
+    assertEquals(10, result.courses().get(9).courseNumber());
+  }
+
+  @Test
+  void 科目数が8未満や10より多いと例外になる() {
+    assertThrows(IllegalArgumentException.class, () -> service.settle(0, 50, 0, 7));
+    assertThrows(IllegalArgumentException.class, () -> service.settle(0, 50, 0, 11));
+  }
+
   @Test
   void 学力が範囲外なら例外になる() {
     assertThrows(IllegalArgumentException.class, () -> service.passRate(-1, false));
