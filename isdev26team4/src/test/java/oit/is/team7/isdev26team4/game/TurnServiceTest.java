@@ -1301,7 +1301,8 @@ class TurnServiceTest {
 
     @Override
     public TurnExecutionResult executeTurn(
-        UUID targetGameId, String loginName, MonthlyAction action, String requestId, long expectedVersion) {
+        UUID targetGameId, String loginName, MonthlyAction action, String requestId, long expectedVersion,
+        int intensiveCourses) {
       throw exceptionToThrow;
     }
   }
@@ -1313,6 +1314,91 @@ class TurnServiceTest {
   }
 
   /** テスト用に一定の整数列・浮動小数列を巡回返却する乱数生成器。 */
+  // ---- Issue #63 集中講義 ----
+
+  /** 6か月目・aliceの手番で、aliceの後はCPU3人が続き、同じリクエスト内で半期判定まで進む盤面を作る。 */
+  private void insertMonth6Game(int aliceMoney, int cpu1Money, int cpu2Money, int cpu3Money) {
+    List<PlayerState> players = List.of(
+        human(p1Id, 1, "alice", 2, 0, 50, 0, aliceMoney, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p2Id, 2, "CPU1", 2, 0, 50, 0, cpu1Money, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p3Id, 3, "CPU2", 2, 0, 50, 0, cpu2Money, false, EnrollmentStatus.ENROLLED, 0, false, 0),
+        cpu(p4Id, 4, "CPU3", 2, 0, 50, 0, cpu3Money, false, EnrollmentStatus.ENROLLED, 0, false, 0));
+    gameRepository.insert(new GameState(
+        gameId, GameStatus.PLAYING, 6, 1, List.of(p1Id, p2Id, p3Id, p4Id), players, 0));
+  }
+
+  private long countAssessments(UUID participantId) {
+    return gameRepository.findAssessmentResults(gameId, 6).stream()
+        .filter(r -> r.participantId().equals(participantId))
+        .count();
+  }
+
+  @Test
+  @DisplayName("#63 AC1/AC4: 2科目を選んだ人間とCPUは集中講義の料金を払い、10科目で判定される")
+  void intensiveCoursesAreChargedAndAddedToSemesterExam() {
+    // CPU1は2科目分払える、CPU2は1科目分だけ、CPU3は払えない
+    insertMonth6Game(120000, 130000, 70000, 10000);
+    // 出目1（2→3 講義マス）、CPUは勉強（所持金が変わらない）、全科目合格
+    TurnService service = newFixedTurnService(1, 0, 0.90, 0.0);
+
+    TurnExecutionResult result = service.executeTurn(
+        gameId, "alice", MonthlyAction.STUDY, "req-intensive-1", 0, 2);
+
+    assertTrue(result.semesterAssessed());
+    GameState saved = result.gameState();
+    assertEquals(20000, saved.players().get(0).money(), "alice: 120,000 - 50,000 × 2");
+    assertEquals(30000, saved.players().get(1).money(), "CPU1: 130,000 - 50,000 × 2");
+    assertEquals(20000, saved.players().get(2).money(), "CPU2: 70,000 - 50,000 × 1");
+    assertEquals(10000, saved.players().get(3).money(), "CPU3: 払えないので変わらない");
+
+    assertEquals(10, countAssessments(p1Id));
+    assertEquals(10, countAssessments(p2Id));
+    assertEquals(9, countAssessments(p3Id));
+    assertEquals(8, countAssessments(p4Id));
+    assertEquals(20, saved.players().get(0).credits(), "10科目すべて合格で20単位");
+
+    // 判定後は選択が0に戻る
+    assertTrue(saved.players().stream().allMatch(p -> p.intensiveCourses() == 0));
+  }
+
+  @Test
+  @DisplayName("#63 AC2: 所持金が1科目分しかないときは、2科目を選んでも1科目だけ受ける")
+  void intensiveCoursesAreLimitedByMoney() {
+    insertMonth6Game(70000, 0, 0, 0);
+    TurnService service = newFixedTurnService(1, 0, 0.90, 0.0);
+
+    TurnExecutionResult result = service.executeTurn(
+        gameId, "alice", MonthlyAction.STUDY, "req-intensive-2", 0, 2);
+
+    assertEquals(20000, result.gameState().players().get(0).money());
+    assertEquals(9, countAssessments(p1Id));
+  }
+
+  @Test
+  @DisplayName("#63: 集中講義の科目数が範囲外なら400")
+  void intensiveCoursesOutOfRangeIsBadRequest() {
+    insertMonth6Game(120000, 0, 0, 0);
+    TurnService service = newFixedTurnService(1, 0, 0.90, 0.0);
+    ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+        () -> service.executeTurn(gameId, "alice", MonthlyAction.STUDY, "req-intensive-3", 0, 3));
+    assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+  }
+
+  @Test
+  @DisplayName("#63 AC3: 集中講義の選択欄は半期判定がある月の自分の手番だけ表示される")
+  void intensiveChoiceIsShownOnlyInSemesterMonth() throws Exception {
+    insertMonth6Game(120000, 0, 0, 0);
+    mockMvc.perform(get("/games/" + gameId).principal(principal("alice")))
+        .andExpect(status().isOk())
+        .andExpect(content().string(containsString("name=\"intensiveCourses\"")));
+
+    jdbcTemplate.update("UPDATE game SET game_month = 5 WHERE game_id = ?", gameId.toString());
+    mockMvc.perform(get("/games/" + gameId).principal(principal("alice")))
+        .andExpect(status().isOk())
+        .andExpect(content().string(containsString("あなたの手番です")))
+        .andExpect(content().string(not(containsString("name=\"intensiveCourses\""))));
+  }
+
   private static final class SequenceRandom implements RandomGenerator {
     private final int[] ints;
     private final double[] doubles;
