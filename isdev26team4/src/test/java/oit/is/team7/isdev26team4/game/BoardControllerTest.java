@@ -98,7 +98,7 @@ class BoardControllerTest {
     PlayerState bob = player(2, "bob");
     when(gameRepository.findById(id)).thenReturn(Optional.of(new GameState(id, GameStatus.PLAYING,
         1, 2, List.of(alice.participantId(), bob.participantId()), List.of(alice, bob), 2)));
-    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "old", 1L))
+    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "old", 1L, 0))
         .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
 
     mockMvc.perform(post("/games/{id}/turns", id).principal(() -> "alice")
