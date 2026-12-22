@@ -1,0 +1,13 @@
+# isdev26team4-deploy.service を2分ごとに実行するタイマー（Issue #52）
+# 配置先: ~/.config/systemd/user/isdev26team4-deploy.timer
+[Unit]
+Description=Run ISdev26 Team4 auto deploy every 2 minutes
+
+[Timer]
+OnBootSec=1min
+OnActiveSec=1min
+OnUnitActiveSec=2min
+Unit=isdev26team4-deploy.service
+
+[Install]
+WantedBy=timers.target
