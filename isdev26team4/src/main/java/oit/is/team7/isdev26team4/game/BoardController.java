@@ -67,6 +67,7 @@ public class BoardController {
       int playerNumber,
       String displayName,
       int passedCount,
+      int courseCount,
       int earnedCredits) {}
 
   private final BoardSquareRepository boardSquareRepository;
@@ -139,6 +140,7 @@ public class BoardController {
       @RequestParam(name = "action", required = false) String actionParam,
       @RequestParam(name = "requestId", required = false) String requestId,
       @RequestParam(name = "version", required = false) Long version,
+      @RequestParam(name = "intensiveCourses", defaultValue = "0") int intensiveCourses,
       Principal principal,
       Model model,
       HttpServletResponse response,
@@ -154,7 +156,7 @@ public class BoardController {
     TurnService turnService = requireTurnService();
     TurnExecutionResult result;
     try {
-      result = turnService.executeTurn(gameId, loginName, action, requestId.trim(), version);
+      result = turnService.executeTurn(gameId, loginName, action, requestId.trim(), version, intensiveCourses);
     } catch (ResponseStatusException ex) {
       if (ex.getStatusCode().value() == HttpStatus.CONFLICT.value()) {
         populateGameBoard(gameId, loginName, model);
@@ -264,6 +266,11 @@ public class BoardController {
     model.addAttribute("isFinished", isFinished);
     model.addAttribute("isWaiting", isWaiting);
     model.addAttribute("coursesPerSemester", SemesterExamService.COURSES_PER_SEMESTER);
+    // 集中講義の選択欄は、半期判定がある月の自分の手番だけ表示する
+    model.addAttribute("showIntensiveChoice",
+        canTakeTurn && state.month() % MovementService.SEMESTER_INTERVAL_MONTHS == 0);
+    model.addAttribute("intensiveCourseFee", SemesterExamService.INTENSIVE_COURSE_FEE);
+    model.addAttribute("maxIntensiveCourses", SemesterExamService.MAX_INTENSIVE_COURSES);
     model.addAttribute("latestAssessmentMonth", latestAssessmentMonth);
     model.addAttribute("latestAssessmentSummaries", latestAssessmentSummaries);
   }
@@ -323,7 +330,7 @@ public class BoardController {
         earnedCredits += record.earnedCredits();
       }
       summaries.add(new AssessmentPlayerSummary(
-          player.playerNumber(), player.displayName(), passedCount, earnedCredits));
+          player.playerNumber(), player.displayName(), passedCount, playerRecords.size(), earnedCredits));
     }
     return List.copyOf(summaries);
   }

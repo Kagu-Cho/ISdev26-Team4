@@ -55,7 +55,8 @@ public class GameRepository {
       int firstGoalMonth,
       int graduationRank,
       boolean worst,
-      int lastAssessmentMonth) {
+      int lastAssessmentMonth,
+      int intensiveCourses) {
     public PlayerState {
       if (participantId == null || displayName == null || displayName.isBlank() || enrollmentStatus == null) {
         throw new IllegalArgumentException("参加者ID・表示名・在籍状態は必須です");
@@ -63,6 +64,16 @@ public class GameRepository {
       if (cpu == (loginName != null)) {
         throw new IllegalArgumentException("人間参加者はログイン名が必須、CPUはログイン名なしです");
       }
+    }
+
+    /** 集中講義を選んでいない（0科目）状態で作る。集中講義を追加する前からの呼び出し元用。 */
+    public PlayerState(UUID participantId, int playerNumber, String loginName, String displayName,
+        int squareId, int credits, int academic, int connections, int money, boolean cpu,
+        boolean circleMember, EnrollmentStatus enrollmentStatus, int repeatYears, boolean hasReachedGoal,
+        int firstGoalMonth, int graduationRank, boolean worst, int lastAssessmentMonth) {
+      this(participantId, playerNumber, loginName, displayName, squareId, credits, academic, connections,
+          money, cpu, circleMember, enrollmentStatus, repeatYears, hasReachedGoal, firstGoalMonth,
+          graduationRank, worst, lastAssessmentMonth, 0);
     }
   }
 
@@ -262,18 +273,19 @@ public class GameRepository {
           p.playerNumber(), state.turnOrder().indexOf(p.participantId()), p.loginName(), p.displayName(),
           p.squareId(), p.credits(), p.academic(), p.connections(), p.money(), p.cpu(), p.circleMember(),
           p.enrollmentStatus().name(), p.repeatYears(), p.hasReachedGoal(), p.firstGoalMonth(),
-          p.graduationRank(), p.worst(), p.lastAssessmentMonth(),
+          p.graduationRank(), p.worst(), p.lastAssessmentMonth(), p.intensiveCourses(),
           state.gameId().toString(), p.participantId().toString() };
       int updated = jdbc.update("UPDATE game_player SET player_number = ?, turn_order = ?, login_name = ?, "
           + "display_name = ?, square_id = ?, credits = ?, academic = ?, connections = ?, money = ?, cpu = ?, "
           + "circle_member = ?, enrollment_status = ?, repeat_years = ?, has_reached_goal = ?, "
-          + "first_goal_month = ?, graduation_rank = ?, worst = ?, last_assessment_month = ? "
-          + "WHERE game_id = ? AND participant_id = ?", values);
+          + "first_goal_month = ?, graduation_rank = ?, worst = ?, last_assessment_month = ?, "
+          + "intensive_courses = ? WHERE game_id = ? AND participant_id = ?", values);
       if (updated == 0) {
         jdbc.update("INSERT INTO game_player (player_number, turn_order, login_name, display_name, square_id, "
             + "credits, academic, connections, money, cpu, circle_member, enrollment_status, repeat_years, "
-            + "has_reached_goal, first_goal_month, graduation_rank, worst, last_assessment_month, game_id, "
-            + "participant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values);
+            + "has_reached_goal, first_goal_month, graduation_rank, worst, last_assessment_month, "
+            + "intensive_courses, game_id, participant_id) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values);
       }
     }
   }
@@ -304,6 +316,7 @@ public class GameRepository {
         rs.getInt("first_goal_month"),
         rs.getInt("graduation_rank"),
         rs.getBoolean("worst"),
-        rs.getInt("last_assessment_month"));
+        rs.getInt("last_assessment_month"),
+        rs.getInt("intensive_courses"));
   }
 }

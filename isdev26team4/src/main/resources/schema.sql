@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS game_player (
     graduation_rank INT NOT NULL CHECK (graduation_rank >= 0),
     worst BOOLEAN NOT NULL,
     last_assessment_month INT NOT NULL CHECK (last_assessment_month >= 0),
+    -- 次の半期判定で受ける集中講義の科目数（人間が半期判定月の手番で選ぶ。判定後に0へ戻す）
+    intensive_courses INT NOT NULL DEFAULT 0 CHECK (intensive_courses BETWEEN 0 AND 2),
     PRIMARY KEY (game_id, participant_id),
     FOREIGN KEY (game_id) REFERENCES game (game_id) ON DELETE CASCADE
 );
@@ -50,7 +52,7 @@ CREATE TABLE IF NOT EXISTS assessment_result (
     game_id VARCHAR(36) NOT NULL,
     participant_id VARCHAR(36) NOT NULL,
     assessment_month INT NOT NULL CHECK (assessment_month >= 1),
-    subject_number INT NOT NULL CHECK (subject_number BETWEEN 1 AND 8),
+    subject_number INT NOT NULL CHECK (subject_number BETWEEN 1 AND 10),
     result VARCHAR(16) NOT NULL,
     earned_credits INT NOT NULL CHECK (earned_credits >= 0),
     PRIMARY KEY (game_id, participant_id, assessment_month, subject_number),
