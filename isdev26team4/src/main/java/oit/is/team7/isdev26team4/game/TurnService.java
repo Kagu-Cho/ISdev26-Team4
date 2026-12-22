@@ -429,7 +429,8 @@ public class TurnService {
           || player.lastAssessmentMonth() >= month) {
         continue;
       }
-      SemesterResult result = semesterExamService.settle(player.connections(), player.credits());
+      SemesterResult result = semesterExamService.settle(
+          player.connections(), player.academic(), player.credits());
       for (CourseResult course : result.courses()) {
         AssessmentResult assessmentResult = course.passed() ? AssessmentResult.PASSED : AssessmentResult.REMEDIAL;
         int earnedCredits = course.passed() ? SemesterExamService.CREDITS_PER_COURSE : 0;
