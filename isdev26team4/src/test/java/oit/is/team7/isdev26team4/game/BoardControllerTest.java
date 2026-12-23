@@ -169,8 +169,8 @@ class BoardControllerTest {
   }
 
   @Test
-  @DisplayName("#67 AC5: 開始直後に全員がマス1にいても、全体マップの駒は重ならずに4人の番号が読める")
-  void minimapSpreadsPiecesOnTheSameSquare() throws Exception {
+  @DisplayName("#67 AC5: 開始直後に全員がマス1にいるとき、全体マップの駒はマスの中心に重ね、自分の駒を最後に描く")
+  void minimapStacksPiecesOnTheSameSquare() throws Exception {
     BoardSquare start = new BoardSquareRepository().findById(1).orElseThrow();
     MvcResult result = mockMvc.perform(get("/game").param("p1Pos", "1").param("p2Pos", "1")
             .param("p3Pos", "1").param("p4Pos", "1").param("turnPlayer", "2"))
@@ -181,38 +181,27 @@ class BoardControllerTest {
     List<BoardController.MinimapPiece> pieces =
         (List<BoardController.MinimapPiece>) result.getModelAndView().getModel().get("minimapPieces");
     assertEquals(4, pieces.size());
-    // 駒どうしの中心は、駒の直径（半径115の2倍）以上離れている
-    for (int i = 0; i < pieces.size(); i++) {
-      for (int j = i + 1; j < pieces.size(); j++) {
-        BoardController.MinimapPiece a = pieces.get(i);
-        BoardController.MinimapPiece b = pieces.get(j);
-        assertTrue(Math.max(Math.abs(a.x() - b.x()), Math.abs(a.y() - b.y())) >= 230,
-            "player " + a.id() + " and " + b.id() + " overlap");
-        assertTrue(Math.abs(a.x() - start.x()) <= BoardController.MINIMAP_PIECE_GAP
-            && Math.abs(a.y() - start.y()) <= BoardController.MINIMAP_PIECE_GAP);
-      }
+    // 駒をずらすと別のマスにいるように見えるので、全員マス1の中心に置く
+    for (BoardController.MinimapPiece piece : pieces) {
+      assertEquals(1, piece.squareId());
+      assertEquals(start.x(), piece.x());
+      assertEquals(start.y(), piece.y());
     }
-    // 自分（手番の駒）は最後に描く
+    // 自分（手番の駒）は最後に描き、最初は一番上に見える
     assertEquals(2, pieces.get(3).id());
     assertTrue(pieces.get(3).viewer());
 
-    // 画面にも、4人分の番号が別々の位置で出る
+    // 画面には、1秒ごとの切り替え（board-view.js）でまとめるためのマス番号と、4人分の番号が出る
     String html = result.getResponse().getContentAsString();
-    // 属性の並び順に頼らず、mm-player の <g> タグから translate の値を取り出す
-    Matcher m = Pattern.compile("<g(?=[^>]*class=\"mm-player)[^>]*transform=\"translate\\((\\d+) (\\d+)\\)\"").matcher(html);
-    java.util.Set<String> positions = new java.util.HashSet<>();
-    while (m.find()) {
-      positions.add(m.group(1) + "," + m.group(2));
-    }
-    assertEquals(4, positions.size(), positions.toString());
+    assertEquals(4, countMatches(Pattern.compile("<g(?=[^>]*class=\"mm-player)(?=[^>]*data-square-id=\"1\")[^>]*>"), html));
     for (int id = 1; id <= 4; id++) {
       assertTrue(html.contains("<text class=\"mm-piece-n\">" + id + "</text>"), "number " + id);
     }
   }
 
   @Test
-  @DisplayName("#67 AC5: 別々のマスにいる駒は、全体マップでもマスの中心に描く")
-  void minimapKeepsSinglePieceOnSquareCenter() {
+  @DisplayName("#67 AC5: 全体マップの駒は、いるマスの中心に描き、自分の駒をリストの最後に置く")
+  void minimapPutsPiecesOnSquareCentersAndViewerLast() {
     List<BoardSquare> squares = List.of(
         new BoardSquare(1, 100, 100, "a", BoardSquare.TYPE_START),
         new BoardSquare(2, 500, 100, "b", BoardSquare.TYPE_GOAL));
@@ -221,9 +210,10 @@ class BoardControllerTest {
         new BoardController.Player(2, "p2", 2, "#000", false),
         new BoardController.Player(3, "p3", 2, "#000", false));
     List<BoardController.MinimapPiece> pieces = BoardController.buildMinimapPieces(players, squares, 1);
-    assertEquals(new BoardController.MinimapPiece(2, 500 - BoardController.MINIMAP_PIECE_GAP, 100, false), pieces.get(0));
-    assertEquals(new BoardController.MinimapPiece(3, 500 + BoardController.MINIMAP_PIECE_GAP, 100, false), pieces.get(1));
-    assertEquals(new BoardController.MinimapPiece(1, 100, 100, true), pieces.get(2));
+    assertEquals(List.of(
+        new BoardController.MinimapPiece(2, 2, 500, 100, false),
+        new BoardController.MinimapPiece(3, 2, 500, 100, false),
+        new BoardController.MinimapPiece(1, 1, 100, 100, true)), pieces);
   }
 
   @Test

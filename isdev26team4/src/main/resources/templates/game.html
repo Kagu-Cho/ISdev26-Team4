@@ -114,9 +114,10 @@
           <circle th:each="square : ${squares}" class="mm-dot"
                   th:classappend="|mm-${#strings.toLowerCase(square.type)}|"
                   th:attr="cx=${square.x}, cy=${square.y}, r=${square.type == 'START'} ? 70 : 17"/>
-          <!-- 同じマスの駒はずらして並べ、自分の駒は最後に描く（BoardController.buildMinimapPieces） -->
+          <!-- 駒はマスの中心に描き、自分の駒は最後に描く。同じマスの駒は board-view.js が1秒ごとに上下を切り替える -->
           <g th:each="mp : ${minimapPieces}" class="mm-player"
              th:classappend="${mp.viewer} ? 'mm-viewer'"
+             th:attr="data-square-id=${mp.squareId}"
              th:transform="|translate(${mp.x} ${mp.y})|">
             <circle class="mm-piece" r="115" th:classappend="|c${mp.id}|"/>
             <text class="mm-piece-n" th:text="${mp.id}">1</text>

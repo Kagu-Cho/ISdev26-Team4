@@ -5,6 +5,7 @@
  * - 盤面をドラッグすると表示する範囲を動かせる。自分の駒から離れると「自分の位置に戻る」ボタンを出す。
  * - 5秒ごとの自動更新をまたいでも同じ範囲を表示するよう、表示範囲をこのタブの sessionStorage に保存する。
  *   自分の手番になったら保存を消し、自分の駒の位置に戻る。
+ * - 全体マップで同じマスに重なっている駒は、1秒ごとに一番上の駒を切り替えて、全員の番号が読めるようにする。
  */
 (() => {
   const view = document.getElementById('board-view');
@@ -200,6 +201,30 @@
   }, true);
 
   addEventListener('resize', place);
+
+  // 全体マップで同じマスに重なっている駒は、1秒ごとに一番下の駒を一番上へ移して順に見せる。
+  // 駒は動かさず、描く順番（SVG の要素の順）だけを入れ替える。最初は自分の駒が一番上（サーバーが最後に描く）。
+  // 「視差効果を減らす」設定では切り替えず、自分の駒を上にしたままにする。
+  const CYCLE_MS = 1000;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const stacks = new Map();
+  document.querySelectorAll('#minimap .mm-player').forEach((piece) => {
+    const key = piece.dataset.squareId;
+    if (!stacks.has(key)) {
+      stacks.set(key, []);
+    }
+    stacks.get(key).push(piece);
+  });
+  const crowded = [...stacks.values()].filter((pieces) => pieces.length > 1);
+  if (crowded.length > 0 && !reduceMotion && miniView) {
+    setInterval(() => {
+      crowded.forEach((pieces) => {
+        const bottom = pieces.shift();
+        miniView.before(bottom);
+        pieces.push(bottom);
+      });
+    }, CYCLE_MS);
+  }
 
   // 最初の表示はアニメーションなしで置く
   restore();
