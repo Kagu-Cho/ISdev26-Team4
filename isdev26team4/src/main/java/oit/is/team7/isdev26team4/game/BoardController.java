@@ -56,6 +56,15 @@ public class BoardController {
 
   public record Player(int id, String name, int currentSquareId, String color, boolean isTurn) {}
 
+  /**
+   * 全体マップに描く駒1つ分（Issue #67）。x, y は盤面の座標。
+   * 同じマスに複数人いるときは、番号が重ならないようマスの中心からずらしてある。viewer は自分の駒。
+   */
+  public record MinimapPiece(int id, int x, int y, boolean viewer) {}
+
+  /** 全体マップで同じマスの駒をずらす幅（盤面の座標）。駒の半径115＋縁取りが重ならない間隔にする。 */
+  static final int MINIMAP_PIECE_GAP = 135;
+
   /** 実試合表示（/games/{gameId}）で各参加者の詳細ステータスを表示するためのビューモデル。 */
   public record GamePlayerView(
       int playerNumber,
@@ -131,6 +140,7 @@ public class BoardController {
 
     addBoardAttributes(model, squares, activeTurn, currentTurn.currentSquareId());
     model.addAttribute("players", players);
+    model.addAttribute("minimapPieces", buildMinimapPieces(players, squares, activeTurn));
     model.addAttribute("currentTurnPlayer", currentTurn);
     model.addAttribute("isGameMode", false);
 
@@ -265,6 +275,7 @@ public class BoardController {
 
     addBoardAttributes(model, squares, viewer.playerNumber(), clamp(viewer.squareId(), MIN_SQUARE_ID, maxSquareId));
     model.addAttribute("players", players);
+    model.addAttribute("minimapPieces", buildMinimapPieces(players, squares, viewer.playerNumber()));
     model.addAttribute("currentTurnPlayer", currentTurnPlayer);
     model.addAttribute("isGameMode", true);
     model.addAttribute("gameId", state.gameId());
@@ -392,6 +403,48 @@ public class BoardController {
    * マスの中心を通るなめらかな道を SVG の path で返す（Catmull-Rom 曲線を3次ベジェに直したもの）。
    * closed が true なら、最後のマスから最初のマスへ戻って閉じる。
    */
+  /**
+   * 全体マップの駒の位置を決める。同じマスに2人なら左右、3〜4人なら2×2に並べ、番号が重ならないようにする。
+   * 自分の駒はほかの駒の下に隠れないよう、リストの最後に置く（最後に描く）。
+   */
+  static List<MinimapPiece> buildMinimapPieces(List<Player> players, List<BoardSquare> squares, int viewerPlayerNumber) {
+    Map<Integer, BoardSquare> byId = new HashMap<>();
+    for (BoardSquare square : squares) {
+      byId.put(square.id(), square);
+    }
+    Map<Integer, List<Player>> bySquare = players.stream()
+        .collect(Collectors.groupingBy(Player::currentSquareId));
+    List<MinimapPiece> pieces = new ArrayList<>();
+    MinimapPiece viewerPiece = null;
+    for (Player player : players) {
+      BoardSquare square = byId.get(player.currentSquareId());
+      if (square == null) {
+        continue;
+      }
+      List<Player> sameSquare = bySquare.get(player.currentSquareId());
+      int index = sameSquare.indexOf(player);
+      int dx = 0;
+      int dy = 0;
+      if (sameSquare.size() == 2) {
+        dx = index == 0 ? -MINIMAP_PIECE_GAP : MINIMAP_PIECE_GAP;
+      } else if (sameSquare.size() > 2) {
+        dx = index % 2 == 0 ? -MINIMAP_PIECE_GAP : MINIMAP_PIECE_GAP;
+        dy = index < 2 ? -MINIMAP_PIECE_GAP : MINIMAP_PIECE_GAP;
+      }
+      boolean viewer = player.id() == viewerPlayerNumber;
+      MinimapPiece piece = new MinimapPiece(player.id(), square.x() + dx, square.y() + dy, viewer);
+      if (viewer) {
+        viewerPiece = piece;
+      } else {
+        pieces.add(piece);
+      }
+    }
+    if (viewerPiece != null) {
+      pieces.add(viewerPiece);
+    }
+    return List.copyOf(pieces);
+  }
+
   static String buildSmoothPath(List<BoardSquare> squares, boolean closed) {
     int n = squares.size();
     if (n == 0) {
