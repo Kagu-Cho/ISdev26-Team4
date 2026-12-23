@@ -1421,7 +1421,7 @@ class TurnServiceTest {
     assertEquals(courses, countAssessments(p1Id));
     mockMvc.perform(get(url).principal(principal("alice")))
         .andExpect(status().isOk())
-        .andExpect(content().string(containsString("/<span>" + courses + "</span>")));
+        .andExpect(content().string(containsString(" / " + courses + " 科目合格")));
   }
 
   @Test

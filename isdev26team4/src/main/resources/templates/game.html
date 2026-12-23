@@ -1,53 +1,28 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org">
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
   <meta th:if="${isGameMode and !isFinished and !canTakeTurn}" http-equiv="refresh"
         th:content="${turnErrorMessage == null} ? '5' : '5;url=' + @{/games/{id}(id=${gameId})}">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>大学すごろく盤面 - Team4</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Darumadrop+One&family=Kaisei+Decol:wght@400;700&family=Potta+One&display=swap">
   <link rel="stylesheet" th:href="@{/css/game.css}">
-  <style th:if="${isGameMode}">
-    .turn-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    .turn-action-btn {
-      padding: 10px 16px; border: none; border-radius: 6px;
-      background-color: #2b6cb0; color: #fff; font-weight: bold; cursor: pointer;
-    }
-    .turn-action-btn:hover { background-color: #2c5282; }
-    .turn-message-box {
-      padding: 12px 16px; border-radius: 8px;
-      background-color: #ebf8ff; border: 1px solid #90cdf4; color: #2a4365;
-    }
-    .turn-error-box {
-      padding: 12px 16px; border-radius: 8px;
-      background-color: #fff5f5; border: 1px solid #feb2b2; color: #9b2c2c;
-      font-weight: bold;
-    }
-    .finished-banner {
-      padding: 14px 18px; border-radius: 8px;
-      background-color: #f0fff4; border: 2px solid #48bb78; color: #22543d;
-      display: flex; justify-content: space-between; align-items: center; gap: 12px;
-    }
-    .result-link-btn {
-      display: inline-block; padding: 8px 14px; border-radius: 6px;
-      background-color: #2f855a; color: #fff; text-decoration: none; font-weight: bold;
-    }
-    .stats-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
-    .stats-table th, .stats-table td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
-    .stats-table th { background-color: #f7fafc; }
-    .header-meta { display: flex; align-items: center; gap: 12px; }
-    .month-badge {
-      background-color: #edf2f7; color: #2d3748;
-      padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 14px;
-    }
-  </style>
 </head>
 <body>
   <header class="game-header">
     <h1>大学すごろく</h1>
     <div class="header-meta">
-      <span class="month-badge" th:if="${isGameMode}">
-        <span th:text="${gameMonth}">1</span>か月目 (<span th:text="${gameStatus}">PLAYING</span>)
-      </span>
+      <th:block th:if="${isGameMode and !isWaiting}">
+        <span class="cal-chip"><b th:text="${(gameMonth - 1) / 12 + 1}">1</b>年目</span>
+        <span class="cal-chip">
+          <small th:text="${(gameMonth - 1) % 12 < 6} ? '前期' : '後期'">前期</small>
+          <b th:text="${((gameMonth - 1) % 12 + 3) % 12 + 1}">4</b>月
+        </span>
+        <span class="cal-chip"><b th:text="${gameMonth}">1</b><small>か月目</small></span>
+      </th:block>
       <div class="turn-banner" id="turn-info">
         <th:block th:if="${!isGameMode or (!isFinished and !isWaiting)}">
           現在のターン: <span class="turn-player-name" th:text="${currentTurnPlayer.name}">プレイヤー1</span> の手番
@@ -63,20 +38,130 @@
   </header>
 
   <main class="game-container">
-    <div class="turn-message-box" id="turn-message" th:if="${isGameMode and turnMessage != null}" th:text="${turnMessage}"></div>
-    <div class="turn-error-box" id="turn-error-message" role="alert" th:if="${isGameMode and !#strings.isEmpty(turnErrorMessage)}" th:text="${turnErrorMessage}"></div>
+    <!-- 盤面: board-view.js が、自分の駒を中心にした拡大表示・全体表示・ドラッグでの移動を行う -->
+    <section class="board-view" id="board-view" aria-label="盤面"
+             th:data-board-width="${boardWidth}"
+             th:data-board-height="${boardHeight}"
+             th:data-viewer="${viewerPlayerNumber}"
+             th:data-game-id="${isGameMode} ? ${gameId} : 'preview'"
+             th:data-can-take-turn="${isGameMode and canTakeTurn}">
+      <div class="board-stage" id="board-stage"
+           th:style="|width: ${boardWidth}px; height: ${boardHeight}px;|">
+        <!-- 学年の区画 -->
+        <th:block th:each="area, st : ${areas}">
+          <div class="area" th:classappend="|area-${st.count}|"
+               th:style="|left: ${area.x}px; top: ${area.y}px; width: ${area.width}px; height: ${area.height}px;|"></div>
+          <div class="area-label" th:style="|left: ${area.labelX}px; top: ${area.labelY}px;|" th:text="${area.name}">1年</div>
+        </th:block>
 
-    <section class="players-panel" th:if="${isGameMode}">
-      <div th:if="${isFinished}" class="finished-banner" id="finished-banner">
-        <div>
-          <strong>試合が終了しました！</strong> 結果画面で順位と詳細を確認できます。
+        <!-- マスとマスをつなぐ道 -->
+        <svg class="board-track-svg" th:attr="viewBox=|0 0 ${boardWidth} ${boardHeight}|"
+             th:style="|width: ${boardWidth}px; height: ${boardHeight}px;|" aria-hidden="true">
+          <path class="track-line-outer" th:attr="d=${trackPath}"/>
+          <path class="track-ring" th:if="${!#strings.isEmpty(loopPath)}" th:attr="d=${loopPath}"/>
+          <th:block th:each="lm : ${landmarks}" th:if="${!#strings.isEmpty(lm.linkPath)}">
+            <path class="track-link" th:attr="d=${lm.linkPath}"/>
+            <path class="track-link-inner" th:attr="d=${lm.linkPath}"/>
+          </th:block>
+        </svg>
+
+        <!-- 中央の「卒業」などの飾り（マスではない） -->
+        <div th:each="lm : ${landmarks}" class="landmark-node"
+             th:attr="data-landmark-kind=${lm.landmark.kind}"
+             th:style="|left: ${lm.landmark.x}px; top: ${lm.landmark.y}px; width: ${lm.landmark.width}px; height: ${lm.landmark.height}px;|">
+          <span class="landmark-label" th:text="${lm.landmark.label}">卒業</span>
         </div>
-        <a class="result-link-btn" th:href="@{/games/{gameId}/result(gameId=${gameId})}">結果画面へ</a>
+
+        <!-- マス（x, y はマスの中心） -->
+        <div th:each="square : ${squares}"
+             class="square-node"
+             th:classappend="|type-${#strings.toLowerCase(square.type)} year-${(square.id - 1) / 25 + 1}|"
+             th:style="'left: ' + ${square.x} + 'px; top: ' + ${square.y} + 'px;'"
+             th:attr="data-square-id=${square.id}, data-x=${square.x}, data-y=${square.y}"
+             th:title="|${square.id} ${square.name}|">
+          <div class="square-id" th:text="${square.id}">1</div>
+          <span class="stamp" th:if="${stampByType[square.type] != null}" th:text="${stampByType[square.type]}">講</span>
+          <div class="square-name" th:if="${square.type != 'BLANK'}" th:text="${square.name}">マス名</div>
+          <span class="gate-tag" th:if="${square.type == 'EXAM'}" th:text="|${square.id / 25 + 1}年へ|">2年へ</span>
+
+          <!-- マス上にいる駒 -->
+          <div class="pieces-spot">
+            <span th:each="player : ${players}"
+                  th:if="${player.currentSquareId == square.id}"
+                  class="piece"
+                  th:classappend="|c${player.id}${player.isTurn ? ' is-turn' : ''}|"
+                  th:attr="data-player=${player.id}"
+                  th:title="${player.name}"
+                  th:text="${player.id}">1</span>
+          </div>
+        </div>
       </div>
 
-      <div th:if="${!isFinished and canTakeTurn}">
-        <h2>あなたの手番です — 今月の行動を選んでください</h2>
-        <form th:action="@{/games/{gameId}/turns(gameId=${gameId})}" method="post" class="turn-controls" id="turn-form">
+      <!-- 全体マップ: 押すと盤面全体を表示し、もう一度押すと自分の駒の位置に戻る -->
+      <div class="minimap" id="minimap" role="button" tabindex="0"
+           title="押すと全体を表示／もう一度押すと自分の位置に戻る">
+        <div class="minimap-head">
+          <span>全体マップ</span>
+          <span class="mm-count">全 <span th:text="${#lists.size(squares)}">100</span> マス</span>
+        </div>
+        <svg th:attr="viewBox=|0 0 ${boardWidth} ${boardHeight}|" aria-hidden="true">
+          <polyline class="mm-track" th:attr="points=${trackPoints}"/>
+          <th:block th:each="lm : ${landmarks}">
+            <path class="mm-link" th:if="${!#strings.isEmpty(lm.linkPath)}" th:attr="d=${lm.linkPath}"/>
+            <rect class="mm-landmark" rx="30"
+                  th:attr="x=${lm.landmark.x - lm.landmark.width / 2}, y=${lm.landmark.y - lm.landmark.height / 2}, width=${lm.landmark.width}, height=${lm.landmark.height}"/>
+          </th:block>
+          <circle th:each="square : ${squares}" class="mm-dot"
+                  th:classappend="|mm-${#strings.toLowerCase(square.type)}|"
+                  th:attr="cx=${square.x}, cy=${square.y}, r=${square.type == 'START'} ? 70 : 17"/>
+          <!-- 駒はマスの中心に描き、自分の駒は最後に描く。同じマスの駒は board-view.js が1秒ごとに上下を切り替える -->
+          <g th:each="mp : ${minimapPieces}" class="mm-player"
+             th:classappend="${mp.viewer} ? 'mm-viewer'"
+             th:attr="data-square-id=${mp.squareId}"
+             th:transform="|translate(${mp.x} ${mp.y})|">
+            <circle class="mm-piece" r="115" th:classappend="|c${mp.id}|"/>
+            <text class="mm-piece-n" th:text="${mp.id}">1</text>
+          </g>
+          <rect class="mm-view" id="mini-view" rx="20"/>
+        </svg>
+        <div class="mm-hint" id="mm-hint">クリックで全体表示</div>
+      </div>
+
+      <!-- 盤面を動かして自分の駒から離れたときだけ表示する -->
+      <button type="button" class="me-btn" id="me-btn" hidden>
+        <span class="piece" th:classappend="|c${viewerPlayerNumber}|" th:text="${viewerPlayerNumber}">1</span>自分の位置に戻る
+      </button>
+
+      <!-- 手番バー -->
+      <div class="turn-bar" id="turn-bar">
+        <div class="turn-text">
+          <div class="turn-message-box" id="turn-message" th:if="${isGameMode and turnMessage != null}" th:text="${turnMessage}"></div>
+          <div class="turn-error-box" id="turn-error-message" role="alert" th:if="${isGameMode and !#strings.isEmpty(turnErrorMessage)}" th:text="${turnErrorMessage}"></div>
+
+          <th:block th:if="${!isGameMode}">
+            <strong>盤面プレビュー</strong>
+            <p><span th:text="${currentTurnPlayer.name}">プレイヤー1</span> の手番の表示です。</p>
+          </th:block>
+          <th:block th:if="${isGameMode and isFinished}">
+            <strong>試合が終了しました！</strong>
+            <p>結果画面で順位と詳細を確認できます。</p>
+          </th:block>
+          <th:block th:if="${isGameMode and !isFinished and canTakeTurn}">
+            <h2>あなたの手番です</h2>
+            <p>今月の行動を選んでください。選ぶとサイコロを振って進みます。</p>
+          </th:block>
+          <th:block th:if="${isGameMode and !isFinished and isWaiting}">
+            <strong>開始を待っています</strong>
+            <p>この試合はまだ開始されていません。</p>
+          </th:block>
+          <th:block th:if="${isGameMode and !isFinished and !isWaiting and !canTakeTurn}">
+            <strong>相手の手番</strong>
+            <p>現在は <span th:text="${currentTurnPlayer.name}">他プレイヤー</span> の手番です。</p>
+          </th:block>
+        </div>
+
+        <form th:if="${isGameMode and !isFinished and canTakeTurn}"
+              th:action="@{/games/{gameId}/turns(gameId=${gameId})}" method="post" class="turn-controls" id="turn-form">
           <input type="hidden" name="requestId" th:value="${requestId}">
           <input type="hidden" name="version" th:value="${gameVersion}">
           <p th:if="${showIntensiveChoice}" class="intensive-choice">
@@ -86,128 +171,97 @@
               <option th:each="n : ${#numbers.sequence(0, maxIntensiveCourses)}" th:value="${n}" th:text="${n} + '科目'">0科目</option>
             </select>
           </p>
-          <button type="submit" name="action" value="STUDY" class="turn-action-btn">勉強（学力+10・サイコロ）</button>
-          <button type="submit" name="action" value="CIRCLE" class="turn-action-btn">サークル（人脈+1 / 初回3,000円・サイコロ）</button>
-          <button type="submit" name="action" value="PART_TIME" class="turn-action-btn">アルバイト（所持金+20,000円・サイコロ）</button>
+          <button type="submit" name="action" value="STUDY" class="turn-action-btn act-study">
+            <span class="stamp">講</span><span><b>勉強</b><small>学力 +10</small></span>
+          </button>
+          <button type="submit" name="action" value="CIRCLE" class="turn-action-btn act-club">
+            <span class="stamp">部</span><span><b>サークル</b><small>人脈 +1（初回 3,000円）</small></span>
+          </button>
+          <button type="submit" name="action" value="PART_TIME" class="turn-action-btn act-work">
+            <span class="stamp">働</span><span><b>アルバイト</b><small>所持金 +20,000円</small></span>
+          </button>
         </form>
-      </div>
 
-      <div th:if="${!isFinished and isWaiting}">
-        <p>
-          この試合はまだ開始されていません。
-          <a th:href="@{/games/{gameId}(gameId=${gameId})}">最新状態を読み込む</a>
-        </p>
-      </div>
-
-      <div th:if="${!isFinished and !isWaiting and !canTakeTurn}">
-        <p>
-          現在は <strong th:text="${currentTurnPlayer.name}">他プレイヤー</strong> の手番です。
-          <a th:href="@{/games/{gameId}(gameId=${gameId})}">最新状態を読み込む</a>
-        </p>
+        <a th:if="${isGameMode and isFinished}" class="result-link-btn"
+           th:href="@{/games/{gameId}/result(gameId=${gameId})}">結果画面へ</a>
+        <a th:if="${isGameMode and !isFinished and !canTakeTurn}" class="reload-link"
+           th:href="@{/games/{gameId}(gameId=${gameId})}">最新状態を読み込む</a>
       </div>
     </section>
 
-    <section class="players-panel">
-      <h2>参加者（駒情報）</h2>
-      <ul class="player-list">
-        <li th:each="player : ${players}" th:classappend="${player.isTurn} ? 'active-player' : ''">
-          <span class="player-badge" th:style="'background-color: ' + ${player.color}" th:text="${player.id}">1</span>
-          <span class="player-name" th:text="${player.name}">プレイヤー1</span>
-          <span class="player-pos">現在位置: <strong th:text="${player.currentSquareId}">1</strong> マス目</span>
-          <span class="player-turn-tag" th:if="${player.isTurn}">[手番中]</span>
-        </li>
-      </ul>
-
-      <table class="stats-table" th:if="${isGameMode}">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>参加者</th>
-            <th>種別</th>
-            <th>マス</th>
-            <th>単位</th>
-            <th>学力</th>
-            <th>人脈</th>
-            <th>所持金</th>
-            <th>サークル</th>
-            <th>在籍状態</th>
-            <th>留年回数</th>
-            <th>順位 / 備考</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr th:each="gp : ${gamePlayers}">
-            <td th:text="${gp.playerNumber}">1</td>
-            <td>
-              <span th:text="${gp.displayName}">学生</span>
-              <span th:if="${gp.viewer}">(あなた)</span>
-            </td>
-            <td th:text="${gp.cpu} ? 'CPU' : '人間'">人間</td>
-            <td th:text="${gp.currentSquareId}">1</td>
-            <td th:text="${gp.credits}">0</td>
-            <td th:text="${gp.academic}">50</td>
-            <td th:text="${gp.connections}">0</td>
-            <td th:text="${gp.money} + '円'">10000円</td>
-            <td th:text="${gp.circleMember} ? '参加中' : '未参加'">未参加</td>
-            <td th:text="${gp.enrollmentStatusLabel}">在学中</td>
-            <td th:text="${gp.repeatYears}">0</td>
-            <td>
-              <span th:if="${gp.graduationRank > 0}" th:text="${gp.graduationRank} + '位'">1位</span>
-              <span th:if="${gp.worst}">ワースト</span>
-              <span th:if="${gp.graduationRank == 0 and !gp.worst}">-</span>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
-
-    <section class="players-panel" th:if="${isGameMode and latestAssessmentMonth > 0 and !#lists.isEmpty(latestAssessmentSummaries)}">
-      <h2>直近の半期決算結果（<span th:text="${latestAssessmentMonth}">6</span>か月目）</h2>
-      <ul class="player-list">
-        <li th:each="asmt : ${latestAssessmentSummaries}">
-          <strong th:text="${asmt.displayName}">参加者</strong>:
-          <span th:text="${asmt.passedCount}">0</span>/<span th:text="${asmt.courseCount}">8</span> 科目合格
-          （+<span th:text="${asmt.earnedCredits}">0</span>単位）
-        </li>
-      </ul>
-    </section>
-
-    <section class="board-panel">
-      <div class="board-panel-header">
-        <h2>大学キャンパスマップ (全 <span th:text="${#lists.size(squares)}">100</span> マス)</h2>
-      </div>
-
-      <!-- 盤面ステージ（背景画像を設定可能） -->
-      <div class="board-stage" id="board-stage">
-        <!-- マスとマスをつなぐルート線（SVG） -->
-        <svg class="board-track-svg" viewBox="0 0 1200 850" preserveAspectRatio="none">
-          <!-- 線の縁取り（外枠） -->
-          <polyline th:attr="points=${trackPoints}" class="track-line-outer" />
-          <!-- 線の本体（路面） -->
-          <polyline th:attr="points=${trackPoints}" class="track-line-inner" />
-        </svg>
-
-        <!-- マスノード一覧（x, y 座標に絶対配置） -->
-        <div th:each="square : ${squares}"
-             class="square-node"
-             th:classappend="'type-' + ${#strings.toLowerCase(square.type)}"
-             th:style="'left: ' + ${square.x} + 'px; top: ' + ${square.y} + 'px;'"
-             th:attr="data-square-id=${square.id}">
-          <div class="square-id" th:text="${square.id}">1</div>
-          <div class="square-name" th:text="${square.name}">マス名</div>
-
-          <!-- マス上にいる駒 -->
-          <div class="pieces-spot">
-            <span th:each="player : ${players}"
-                  th:if="${player.currentSquareId == square.id}"
-                  class="piece"
-                  th:style="'background-color: ' + ${player.color}"
-                  th:title="${player.name}"
-                  th:text="${player.id}">1</span>
+    <aside class="side">
+      <!-- いまいる場所（写真は後で .spot-photo に入れる） -->
+      <section class="panel spot" th:if="${viewerSquare != null}">
+        <div class="spot-photo" hidden></div>
+        <div class="spot-body">
+          <div class="spot-kicker">
+            いまいる場所 ・ <span th:text="${viewerSquare.id}">1</span>マス
+            <th:block th:if="${!#strings.isEmpty(viewerAreaName)}">（<span th:text="${viewerAreaName}">1年</span>）</th:block>
           </div>
+          <div class="spot-title" th:text="${viewerSquare.name}">入学</div>
         </div>
-      </div>
-    </section>
+      </section>
+
+      <section class="panel players-panel">
+        <h2>プレイヤー</h2>
+        <!-- 試合: 各参加者の状態。押すとその人の駒の位置を表示する -->
+        <ul class="player-list" th:if="${isGameMode}">
+          <li th:each="gp : ${gamePlayers}" class="pcard" tabindex="0"
+              th:classappend="${gp.isTurn} ? 'is-turn'"
+              th:attr="data-player=${gp.playerNumber}"
+              title="押すとこの人の駒の位置を表示">
+            <span class="piece" th:classappend="|c${gp.playerNumber}|" th:text="${gp.playerNumber}">1</span>
+            <div class="pmain">
+              <div class="pname">
+                <span th:text="${gp.displayName}">学生</span>
+                <span class="tag you" th:if="${gp.viewer}">あなた</span>
+                <span class="tag" th:if="${gp.cpu}">CPU</span>
+                <span class="tag" th:if="${gp.enrollmentStatusLabel != '在学中'}" th:text="${gp.enrollmentStatusLabel}">卒業</span>
+                <span class="tag" th:if="${gp.graduationRank > 0}" th:text="${gp.graduationRank} + '位'">1位</span>
+                <span class="tag" th:if="${gp.worst}">ワースト</span>
+              </div>
+              <div class="credit-bar">
+                <i th:style="|width: ${gp.credits >= requiredCredits ? 100 : gp.credits * 100 / requiredCredits}%;|"></i>
+                <span><th:block th:text="${gp.credits}">0</th:block><small> / <th:block th:text="${requiredCredits}">124</th:block>単位</small></span>
+              </div>
+              <div class="pstats">
+                <span>学力 <b th:text="${gp.academic}">50</b></span>
+                <span>人脈 <b th:text="${gp.connections}">0</b></span>
+                <span><b th:text="${#numbers.formatInteger(gp.money, 1, 'COMMA')}">10,000</b>円</span>
+                <span class="circle" th:if="${gp.circleMember}">サークル</span>
+                <span th:if="${gp.repeatYears > 0}">留年 <b th:text="${gp.repeatYears}">1</b></span>
+              </div>
+            </div>
+            <div class="psq"><small>マス</small><span th:text="${gp.currentSquareId}">1</span></div>
+          </li>
+        </ul>
+        <!-- プレビュー: 駒の位置だけ -->
+        <ul class="player-list" th:if="${!isGameMode}">
+          <li th:each="player : ${players}" class="pcard" tabindex="0"
+              th:classappend="${player.isTurn} ? 'is-turn'"
+              th:attr="data-player=${player.id}">
+            <span class="piece" th:classappend="|c${player.id}|" th:text="${player.id}">1</span>
+            <div class="pmain"><div class="pname" th:text="${player.name}">プレイヤー1</div></div>
+            <div class="psq"><small>マス</small><span th:text="${player.currentSquareId}">1</span></div>
+          </li>
+        </ul>
+      </section>
+
+      <section class="panel" th:if="${isGameMode and latestAssessmentMonth > 0 and !#lists.isEmpty(latestAssessmentSummaries)}">
+        <h2>前回の半期決算（<span th:text="${latestAssessmentMonth}">6</span>か月目）</h2>
+        <ul class="sem-list">
+          <li th:each="asmt : ${latestAssessmentSummaries}">
+            <span th:text="${asmt.displayName}">参加者</span>
+            <span class="pips" th:title="|${asmt.passedCount} / ${asmt.courseCount} 科目合格|">
+              <i th:each="k : ${#numbers.sequence(1, asmt.courseCount)}" th:classappend="${k <= asmt.passedCount} ? 'on'"></i>
+            </span>
+            <b th:text="|+${asmt.earnedCredits}|">+0</b>
+          </li>
+        </ul>
+      </section>
+    </aside>
   </main>
+
+  <script th:src="@{/js/board-view.js}" defer></script>
 </body>
 </html>
