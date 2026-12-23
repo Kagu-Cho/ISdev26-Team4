@@ -20,10 +20,16 @@ public class SemesterExamService {
   // 確率はパーセントの整数で持ち、最後に100で割る（3 × 0.10 が 0.30000000000000004 になる誤差を避ける）
   public static final int PAST_EXAM_PERCENT_PER_CONNECTION = 10;
   public static final int MAX_PAST_EXAM_PERCENT = 100;
-  public static final int BASE_PASS_PERCENT = 50;
+  // 合格率 = 40% + 学力 × 0.5%（過去問ありは+20ポイント）。上限95%
+  public static final int BASE_PASS_PERCENT = 40;
+  public static final double PASS_PERCENT_PER_ACADEMIC = 0.5;
   public static final int PAST_EXAM_BONUS_PERCENT = 20;
+  public static final int MAX_PASS_PERCENT = 95;
+  // 集中講義: 半期判定のときに1科目50,000円で受けられる。1半期に最大2科目
+  public static final int INTENSIVE_COURSE_FEE = 50000;
+  public static final int MAX_INTENSIVE_COURSES = 2;
 
-  /** 科目ごとの判定結果。courseNumber は1〜8。 */
+  /** 科目ごとの判定結果。courseNumber は1〜8（集中講義を受けた場合は最大10）。 */
   public record CourseResult(int courseNumber, boolean pastExamObtained, boolean passed) {
   }
 
@@ -58,32 +64,51 @@ public class SemesterExamService {
     return Math.min(MAX_PAST_EXAM_PERCENT, capped * PAST_EXAM_PERCENT_PER_CONNECTION) / 100.0;
   }
 
-  /** 基礎合格率50%。過去問を入手した科目は+20ポイントで70%。学力には依存しない。 */
-  public double passRate(boolean pastExamObtained) {
-    int percent = pastExamObtained ? BASE_PASS_PERCENT + PAST_EXAM_BONUS_PERCENT : BASE_PASS_PERCENT;
-    return percent / 100.0;
+  /**
+   * 合格率 = 40% + 学力 × 0.5%。過去問を入手した科目は+20ポイント。上限は95%。
+   * 例: 学力100・過去問なしで90%、学力0で40%、学力100・過去問ありで95%（上限）。
+   */
+  public double passRate(int academic, boolean pastExamObtained) {
+    if (academic < 0 || academic > 100) {
+      throw new IllegalArgumentException("学力は0〜100です");
+    }
+    double percent = BASE_PASS_PERCENT + academic * PASS_PERCENT_PER_ACADEMIC;
+    if (pastExamObtained) {
+      percent += PAST_EXAM_BONUS_PERCENT;
+    }
+    return Math.min(percent, MAX_PASS_PERCENT) / 100.0;
   }
 
   /**
    * 仕様の判定順（履修科目の確定 → 過去問入手判定 → 科目別合否 → 単位加算）に従う。
-   * 乱数は先に8科目分の過去問判定、次に8科目分の合否判定の順で1回ずつ使う。
+   * 乱数は先に全科目分の過去問判定、次に全科目分の合否判定の順で1回ずつ使う。
    * 乱数が確率未満なら成功とする。
    */
-  public SemesterResult settle(int connections, int currentCredits) {
+  public SemesterResult settle(int connections, int academic, int currentCredits) {
+    return settle(connections, academic, currentCredits, COURSES_PER_SEMESTER);
+  }
+
+  /** 科目数を指定して判定する。集中講義を受けた場合は 8 + 集中講義の科目数（最大10）。 */
+  public SemesterResult settle(int connections, int academic, int currentCredits, int courseCount) {
     if (currentCredits < 0) {
       throw new IllegalArgumentException("単位は0以上です");
     }
+    if (courseCount < COURSES_PER_SEMESTER || courseCount > COURSES_PER_SEMESTER + MAX_INTENSIVE_COURSES) {
+      throw new IllegalArgumentException("科目数は8〜10です");
+    }
     double examRate = pastExamRate(connections);
+    // 学力の範囲チェックを乱数を使う前に済ませる
+    passRate(academic, false);
 
-    boolean[] pastExams = new boolean[COURSES_PER_SEMESTER];
-    for (int i = 0; i < COURSES_PER_SEMESTER; i++) {
+    boolean[] pastExams = new boolean[courseCount];
+    for (int i = 0; i < courseCount; i++) {
       pastExams[i] = random.nextDouble() < examRate;
     }
 
     List<CourseResult> courses = new ArrayList<>();
     int earned = 0;
-    for (int i = 0; i < COURSES_PER_SEMESTER; i++) {
-      boolean passed = random.nextDouble() < passRate(pastExams[i]);
+    for (int i = 0; i < courseCount; i++) {
+      boolean passed = random.nextDouble() < passRate(academic, pastExams[i]);
       if (passed) {
         earned += CREDITS_PER_COURSE;
       }

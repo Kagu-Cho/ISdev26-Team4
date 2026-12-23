@@ -234,6 +234,11 @@ a { color: inherit; }
 .turn-message-box { color: #fff1c2; }
 .turn-error-box { color: #ffb4a3; }
 .turn-controls { display: flex; flex: none; gap: 10px; margin: 0; }
+.intensive-choice {
+  display: flex; flex-direction: column; justify-content: center; gap: 4px; max-width: 230px; margin: 0;
+  font-size: 11px; line-height: 1.35; color: #fff1c2;
+}
+.intensive-choice select { padding: 3px 6px; border: 0; border-radius: 6px; font: inherit; font-size: 13px; color: var(--ink); background: var(--paper); }
 .turn-action-btn {
   display: grid; grid-template-columns: 34px 1fr; gap: 8px; align-items: center; min-width: 150px;
   padding: 7px 12px 7px 9px; border: 0; border-radius: 10px; text-align: left;

@@ -145,8 +145,19 @@ public class TurnService {
    */
   public TurnExecutionResult executeTurn(
       UUID gameId, String loginName, MonthlyAction action, String requestId, long expectedVersion) {
+    return executeTurn(gameId, loginName, action, requestId, expectedVersion, 0);
+  }
+
+  /**
+   * intensiveCourses は、半期判定がある月の手番で選ぶ集中講義の科目数（0〜2）。
+   * 半期判定がない月は無視して0として扱う。
+   */
+  public TurnExecutionResult executeTurn(
+      UUID gameId, String loginName, MonthlyAction action, String requestId, long expectedVersion,
+      int intensiveCourses) {
     if (gameId == null || loginName == null || loginName.isBlank()
-        || action == null || requestId == null || requestId.isBlank() || expectedVersion < 0) {
+        || action == null || requestId == null || requestId.isBlank() || expectedVersion < 0
+        || intensiveCourses < 0 || intensiveCourses > SemesterExamService.MAX_INTENSIVE_COURSES) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "入力パラメータが不正です");
     }
     String normalizedRequestId = requestId.trim();
@@ -156,7 +167,8 @@ public class TurnService {
     }
 
     String endpoint = "/games/" + gameId + "/turns";
-    String fingerprint = "action=" + action.name();
+    String fingerprint = "action=" + action.name()
+        + (intensiveCourses > 0 ? ",intensive=" + intensiveCourses : "");
 
     // 冪等性検証は version 検証より先に実施する（docs/game-api.md 3. 共通規則）
     Optional<RequestRecord> existingRequest = gameRepository.findRequest(normalizedRequestId);
@@ -199,7 +211,7 @@ public class TurnService {
     List<Integer> assessedMonths = new ArrayList<>();
     List<String> summaryEvents = new ArrayList<>();
 
-    StepOutcome humanStep = executeSingleTurn(current, action);
+    StepOutcome humanStep = executeSingleTurn(current, action, intensiveCourses);
     GameState workingState = humanStep.nextState();
     executedSteps.add(humanStep.stepSummary());
     summaryEvents.add(formatStepSummary(humanStep.stepSummary()));
@@ -217,7 +229,8 @@ public class TurnService {
         throw new IllegalStateException("CPU連続手番の上限を超えました");
       }
       MonthlyAction cpuAction = chooseCpuAction();
-      StepOutcome cpuStep = executeSingleTurn(workingState, cpuAction);
+      // CPUの集中講義は半期判定のときに払える範囲で最大を選ぶため、ここでは0を渡す
+      StepOutcome cpuStep = executeSingleTurn(workingState, cpuAction, 0);
       workingState = cpuStep.nextState();
       executedSteps.add(cpuStep.stepSummary());
       summaryEvents.add(formatStepSummary(cpuStep.stepSummary()));
@@ -290,8 +303,10 @@ public class TurnService {
       int assessedMonth) {
   }
 
-  private StepOutcome executeSingleTurn(GameState state, MonthlyAction action) {
+  private StepOutcome executeSingleTurn(GameState state, MonthlyAction action, int intensiveCourses) {
     PlayerState actor = findPlayerByNumber(state, state.currentPlayerNumber());
+    // 集中講義の選択は、半期判定がある月だけ保存する
+    int savedIntensiveCourses = isSemesterAssessmentMonth(state.month()) ? intensiveCourses : 0;
 
     // 1. 月次行動（勉強・サークル・アルバイト）の解決
     MonthlyActionService.StudentStatus actionInput = new MonthlyActionService.StudentStatus(
@@ -330,7 +345,8 @@ public class TurnService {
         moveOutcome.firstGoalMonth(),
         actor.graduationRank(),
         actor.worst(),
-        actor.lastAssessmentMonth());
+        actor.lastAssessmentMonth(),
+        savedIntensiveCourses);
 
     List<PlayerState> updatedPlayers = replacePlayer(state.players(), updatedActor);
     TurnStepSummary stepSummary = new TurnStepSummary(
@@ -420,6 +436,7 @@ public class TurnService {
 
     List<AssessmentRecord> records = new ArrayList<>();
     Map<UUID, Integer> settledCredits = new HashMap<>();
+    Map<UUID, Integer> moneyAfterFee = new HashMap<>();
     List<PlayerState> examTargets = new ArrayList<>();
 
     // 手番順で未卒業かつ当月未判定の参加者の過去問入手・科目合否・単位加算を行う
@@ -429,7 +446,12 @@ public class TurnService {
           || player.lastAssessmentMonth() >= month) {
         continue;
       }
-      SemesterResult result = semesterExamService.settle(player.connections(), player.credits());
+      // 集中講義: 人間は選んだ科目数、CPUは最大。所持金が足りなければ払える科目数だけ受ける
+      int requested = player.cpu() ? SemesterExamService.MAX_INTENSIVE_COURSES : player.intensiveCourses();
+      int extraCourses = Math.min(requested, player.money() / SemesterExamService.INTENSIVE_COURSE_FEE);
+      moneyAfterFee.put(participantId, player.money() - extraCourses * SemesterExamService.INTENSIVE_COURSE_FEE);
+      SemesterResult result = semesterExamService.settle(player.connections(), player.academic(),
+          player.credits(), SemesterExamService.COURSES_PER_SEMESTER + extraCourses);
       for (CourseResult course : result.courses()) {
         AssessmentResult assessmentResult = course.passed() ? AssessmentResult.PASSED : AssessmentResult.REMEDIAL;
         int earnedCredits = course.passed() ? SemesterExamService.CREDITS_PER_COURSE : 0;
@@ -489,7 +511,7 @@ public class TurnService {
           afterGrad.credits(),
           player.academic(),
           player.connections(),
-          player.money(),
+          moneyAfterFee.get(player.participantId()),
           player.cpu(),
           player.circleMember(),
           afterGrad.enrollment(),
@@ -498,7 +520,8 @@ public class TurnService {
           player.firstGoalMonth(),
           afterGrad.graduationRank(),
           player.worst(),
-          month));
+          month,
+          0));
     }
 
     return new SemesterOutcome(List.copyOf(updatedPlayers), List.copyOf(records));
@@ -565,6 +588,10 @@ public class TurnService {
       }
     }
     return List.copyOf(updated);
+  }
+
+  private static boolean isSemesterAssessmentMonth(int month) {
+    return month % MovementService.SEMESTER_INTERVAL_MONTHS == 0;
   }
 
   private static boolean isAnnualFeeMonth(int month) {

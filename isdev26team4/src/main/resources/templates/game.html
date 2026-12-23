@@ -164,6 +164,13 @@
               th:action="@{/games/{gameId}/turns(gameId=${gameId})}" method="post" class="turn-controls" id="turn-form">
           <input type="hidden" name="requestId" th:value="${requestId}">
           <input type="hidden" name="version" th:value="${gameVersion}">
+          <p th:if="${showIntensiveChoice}" class="intensive-choice">
+            <label for="intensiveCourses">今月末は半期判定です。集中講義を受ける科目数
+              （1科目 <span th:text="${#numbers.formatInteger(intensiveCourseFee, 1, 'COMMA')}">50,000</span>円、所持金が足りない分は受けられません）</label>
+            <select id="intensiveCourses" name="intensiveCourses">
+              <option th:each="n : ${#numbers.sequence(0, maxIntensiveCourses)}" th:value="${n}" th:text="${n} + '科目'">0科目</option>
+            </select>
+          </p>
           <button type="submit" name="action" value="STUDY" class="turn-action-btn act-study">
             <span class="stamp">講</span><span><b>勉強</b><small>学力 +10</small></span>
           </button>
@@ -245,8 +252,8 @@
         <ul class="sem-list">
           <li th:each="asmt : ${latestAssessmentSummaries}">
             <span th:text="${asmt.displayName}">参加者</span>
-            <span class="pips" th:title="|${asmt.passedCount} / ${coursesPerSemester} 科目合格|">
-              <i th:each="k : ${#numbers.sequence(1, coursesPerSemester)}" th:classappend="${k <= asmt.passedCount} ? 'on'"></i>
+            <span class="pips" th:title="|${asmt.passedCount} / ${asmt.courseCount} 科目合格|">
+              <i th:each="k : ${#numbers.sequence(1, asmt.courseCount)}" th:classappend="${k <= asmt.passedCount} ? 'on'"></i>
             </span>
             <b th:text="|+${asmt.earnedCredits}|">+0</b>
           </li>
