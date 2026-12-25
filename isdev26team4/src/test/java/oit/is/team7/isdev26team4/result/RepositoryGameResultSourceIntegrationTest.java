@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,9 +35,14 @@ import oit.is.team7.isdev26team4.result.GraduationService.EnrollmentStatus;
 class RepositoryGameResultSourceIntegrationTest {
   private final UUID finished = UUID.randomUUID();
   private final UUID playing = UUID.randomUUID();
-  @Autowired private MockMvc mockMvc;
-  @Autowired private GameRepository repository;
-  @Autowired private JdbcTemplate jdbc;
+  @Autowired
+  private MockMvc mockMvc;
+  @Autowired
+  private GameRepository repository;
+  @Autowired
+  private JdbcTemplate jdbc;
+  @Autowired
+  private ApplicationContext applicationContext;
 
   // ID を player 番号から作ると試合間で重複するので、試合ごとにランダムにする
   private static PlayerState player(int number, String login, String name, EnrollmentStatus enrollment,
@@ -65,10 +71,17 @@ class RepositoryGameResultSourceIntegrationTest {
   }
 
   @Test
+  @DisplayName("AC2 通常プロファイルでは GameResultSource が1つだけ登録される")
+  void registersExactlyOneGameResultSource() {
+    org.junit.jupiter.api.Assertions.assertEquals(
+        1, applicationContext.getBeansOfType(ResultController.GameResultSource.class).size());
+  }
+
+  @Test
   @DisplayName("AC1 保存済みの順位・単位・留年回数・ワースト・状態をAPIで返す")
   void apiReturnsSavedResult() throws Exception {
     mockMvc.perform(get("/api/games/" + finished + "/result").with(user("alice"))
-            .accept(MediaType.APPLICATION_JSON))
+        .accept(MediaType.APPLICATION_JSON))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.gameId").value(finished.toString()))
         .andExpect(jsonPath("$.status").value("FINISHED"))

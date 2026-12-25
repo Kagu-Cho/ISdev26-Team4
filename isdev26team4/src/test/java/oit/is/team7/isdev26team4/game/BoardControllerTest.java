@@ -111,7 +111,7 @@ class BoardControllerTest {
     PlayerState bob = player(2, "bob");
     when(gameRepository.findById(id)).thenReturn(Optional.of(new GameState(id, GameStatus.PLAYING,
         1, 2, List.of(alice.participantId(), bob.participantId()), List.of(alice, bob), 2)));
-    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "old", 1L))
+    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "old", 1L, 0))
         .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT));
 
     mockMvc.perform(post("/games/{id}/turns", id).principal(() -> "alice")
@@ -147,9 +147,9 @@ class BoardControllerTest {
   void successfulTurnNotifiesButIdempotentReplayDoesNot() throws Exception {
     UUID id = UUID.randomUUID();
     GameState state = new GameState(id, GameStatus.PLAYING, 1, 2, List.of(), List.of(), 2);
-    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "first", 1L))
+    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "first", 1L, 0))
         .thenReturn(new TurnExecutionResult(state, false, List.of(), false, 0, List.of(), List.of(), "done"));
-    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "replay", 1L))
+    when(turnService.executeTurn(id, "alice", MonthlyAction.STUDY, "replay", 1L, 0))
         .thenReturn(new TurnExecutionResult(state, true, List.of(), false, 0, List.of(), List.of(), "done"));
 
     mockMvc.perform(post("/games/{id}/turns", id).principal(() -> "alice")
