@@ -1,46 +1,106 @@
 <!DOCTYPE html>
 <html xmlns:th="http://www.thymeleaf.org">
+
 <head>
   <meta charset="UTF-8">
-  <meta th:if="${isGameMode and !isFinished and !canTakeTurn}" http-equiv="refresh"
-        th:content="${turnErrorMessage == null} ? '5' : '5;url=' + @{/games/{id}(id=${gameId})}">
   <title>大学すごろく盤面 - Team4</title>
   <link rel="stylesheet" th:href="@{/css/game.css}">
   <style th:if="${isGameMode}">
-    .turn-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .turn-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
     .turn-action-btn {
-      padding: 10px 16px; border: none; border-radius: 6px;
-      background-color: #2b6cb0; color: #fff; font-weight: bold; cursor: pointer;
+      padding: 10px 16px;
+      border: none;
+      border-radius: 6px;
+      background-color: #2b6cb0;
+      color: #fff;
+      font-weight: bold;
+      cursor: pointer;
     }
-    .turn-action-btn:hover { background-color: #2c5282; }
+
+    .turn-action-btn:hover {
+      background-color: #2c5282;
+    }
+
     .turn-message-box {
-      padding: 12px 16px; border-radius: 8px;
-      background-color: #ebf8ff; border: 1px solid #90cdf4; color: #2a4365;
+      padding: 12px 16px;
+      border-radius: 8px;
+      background-color: #ebf8ff;
+      border: 1px solid #90cdf4;
+      color: #2a4365;
     }
+
     .turn-error-box {
-      padding: 12px 16px; border-radius: 8px;
-      background-color: #fff5f5; border: 1px solid #feb2b2; color: #9b2c2c;
+      padding: 12px 16px;
+      border-radius: 8px;
+      background-color: #fff5f5;
+      border: 1px solid #feb2b2;
+      color: #9b2c2c;
       font-weight: bold;
     }
+
     .finished-banner {
-      padding: 14px 18px; border-radius: 8px;
-      background-color: #f0fff4; border: 2px solid #48bb78; color: #22543d;
-      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 14px 18px;
+      border-radius: 8px;
+      background-color: #f0fff4;
+      border: 2px solid #48bb78;
+      color: #22543d;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
     }
+
     .result-link-btn {
-      display: inline-block; padding: 8px 14px; border-radius: 6px;
-      background-color: #2f855a; color: #fff; text-decoration: none; font-weight: bold;
+      display: inline-block;
+      padding: 8px 14px;
+      border-radius: 6px;
+      background-color: #2f855a;
+      color: #fff;
+      text-decoration: none;
+      font-weight: bold;
     }
-    .stats-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
-    .stats-table th, .stats-table td { border: 1px solid #e2e8f0; padding: 6px 8px; text-align: left; }
-    .stats-table th { background-color: #f7fafc; }
-    .header-meta { display: flex; align-items: center; gap: 12px; }
+
+    .stats-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 13px;
+    }
+
+    .stats-table th,
+    .stats-table td {
+      border: 1px solid #e2e8f0;
+      padding: 6px 8px;
+      text-align: left;
+    }
+
+    .stats-table th {
+      background-color: #f7fafc;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
     .month-badge {
-      background-color: #edf2f7; color: #2d3748;
-      padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 14px;
+      background-color: #edf2f7;
+      color: #2d3748;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-weight: bold;
+      font-size: 14px;
     }
   </style>
 </head>
+
 <body>
   <header class="game-header">
     <h1>大学すごろく</h1>
@@ -63,8 +123,10 @@
   </header>
 
   <main class="game-container">
-    <div class="turn-message-box" id="turn-message" th:if="${isGameMode and turnMessage != null}" th:text="${turnMessage}"></div>
-    <div class="turn-error-box" id="turn-error-message" role="alert" th:if="${isGameMode and !#strings.isEmpty(turnErrorMessage)}" th:text="${turnErrorMessage}"></div>
+    <div class="turn-message-box" id="turn-message" th:if="${isGameMode and turnMessage != null}"
+      th:text="${turnMessage}"></div>
+    <div class="turn-error-box" id="turn-error-message" role="alert"
+      th:if="${isGameMode and !#strings.isEmpty(turnErrorMessage)}" th:text="${turnErrorMessage}"></div>
 
     <section class="players-panel" th:if="${isGameMode}">
       <div th:if="${isFinished}" class="finished-banner" id="finished-banner">
@@ -161,7 +223,8 @@
       </table>
     </section>
 
-    <section class="players-panel" th:if="${isGameMode and latestAssessmentMonth > 0 and !#lists.isEmpty(latestAssessmentSummaries)}">
+    <section class="players-panel"
+      th:if="${isGameMode and latestAssessmentMonth > 0 and !#lists.isEmpty(latestAssessmentSummaries)}">
       <h2>直近の半期決算結果（<span th:text="${latestAssessmentMonth}">6</span>か月目）</h2>
       <ul class="player-list">
         <li th:each="asmt : ${latestAssessmentSummaries}">
@@ -188,26 +251,28 @@
         </svg>
 
         <!-- マスノード一覧（x, y 座標に絶対配置） -->
-        <div th:each="square : ${squares}"
-             class="square-node"
-             th:classappend="'type-' + ${#strings.toLowerCase(square.type)}"
-             th:style="'left: ' + ${square.x} + 'px; top: ' + ${square.y} + 'px;'"
-             th:attr="data-square-id=${square.id}">
+        <div th:each="square : ${squares}" class="square-node"
+          th:classappend="'type-' + ${#strings.toLowerCase(square.type)}"
+          th:style="'left: ' + ${square.x} + 'px; top: ' + ${square.y} + 'px;'" th:attr="data-square-id=${square.id}">
           <div class="square-id" th:text="${square.id}">1</div>
           <div class="square-name" th:text="${square.name}">マス名</div>
 
           <!-- マス上にいる駒 -->
           <div class="pieces-spot">
-            <span th:each="player : ${players}"
-                  th:if="${player.currentSquareId == square.id}"
-                  class="piece"
-                  th:style="'background-color: ' + ${player.color}"
-                  th:title="${player.name}"
-                  th:text="${player.id}">1</span>
+            <span th:each="player : ${players}" th:if="${player.currentSquareId == square.id}" class="piece"
+              th:style="'background-color: ' + ${player.color}" th:title="${player.name}"
+              th:text="${player.id}">1</span>
           </div>
         </div>
       </div>
     </section>
   </main>
+  <script th:if="${isGameMode and !isFinished and !canTakeTurn}"
+    th:attr="data-game-id=${gameId},data-known-version=${gameVersion}">
+      const boardEvents = new EventSource('/games/' + encodeURIComponent(document.currentScript.dataset.gameId)
+        + '/events?knownVersion=' + encodeURIComponent(document.currentScript.dataset.knownVersion));
+      boardEvents.addEventListener('update', () => window.location.reload());
+    </script>
 </body>
+
 </html>
